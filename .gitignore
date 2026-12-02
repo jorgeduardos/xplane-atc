@@ -1,0 +1,9 @@
+node_modules/
+out/
+dist/
+coverage/
+*.log
+.DS_Store
+recordings/
+probe-report*.json
+.env*

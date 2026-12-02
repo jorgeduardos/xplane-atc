@@ -1,0 +1,70 @@
+# Roadmap
+
+Legend: ☐ todo · ◐ in progress · ☑ done. The vertical slice comes first: **live
+telemetry, then the AI correctly answering "say altitude / where am I" through
+function calling.**
+
+## Phase 0 — Design ☑ (2026-12-02)
+- ☑ Review X-Plane Web API (v1–v3) and OpenAI Realtime GA docs
+- ☑ Verify DataRef paths against the installed DataRefs.txt (12.4.4)
+- ☑ Validate test-scenario navdata in the installed CIFP and apt.dat (AIRAC 2406)
+- ☑ Architecture, interfaces, telemetry schema, FSM, events, tool design, cost model
+- ☑ Owner decisions: D-006, D-015, D-016 and the Proposed items, all accepted 2026-12-02
+
+## Phase 1 — Simulator connection (vertical slice, part 1) ☑ (2026-12-02; 4 minor live checks open)
+1. ☑ Scaffold: electron-vite 6 + Vite 8 + Svelte 5 + TS 6 strict + Tailwind 4 + Vitest 5 + Prettier. Secure window (contextIsolation, sandbox, no nodeIntegration, CSP, navigation and window.open blocked, IPC sender check). Module boundaries are enforced by `tests/unit/boundaries.test.ts` instead of ESLint/dependency-cruiser (lighter; revisit if rules grow).
+2. ☑ `shared/telemetry.ts` zod schema plus `shared/units.ts`.
+3. ☑ `XPlaneWebAdapter`: capabilities/version discovery, per-name ID resolution, no-flight detection, WS subscribe with failed-ref isolation, base64 strings, PTT command subscription, reconnect with jittered backoff and ID re-resolution, outbound allowlist plus GET-only enforcement (tested against an in-memory fake API).
+4. ☑ `npm run probe:datarefs` run live: 59/59 resolved. Findings in DATAREFS.md (WS client bug fixed, wind/magvar/track corrected). Catalogue verified against the installed DataRefs.txt by `test:navdata`-style opt-in test (all 59 names and types match).
+5. ☑ Normalizer (units, null-not-zero, mag var derived from psi − mag_psi, track hold below 3 kt), staleness watchdog (zulu_time_sec heartbeat), pause handling.
+6. ☑ Recorder (gzipped NDJSON deltas plus command events), `ReplayAdapter` (timed and synchronous), `MockSimAdapter` (scripted kinematics: takeoff, climb, turn, PTT, frequency change, altitude deviation, pause, dropout).
+7. ☑ Dashboard (telemetry tiles, source switcher, recording, diagnostics) and Developer tab (raw vs normalized).
+- **Exit:** ☑ mock and replay verified end-to-end. ☑ live PA-28 telemetry in the built app (~7.5 Hz, which is X-Plane's actual push rate). ☑ 60 s live recording replays identically (values exact, timing ±1 ms). Kept as a fixture. ☐ reconnect across a sim restart (tested only against the fake server).
+
+**Live verification checklist (needs X-Plane running):**
+- Disable X-Plane ATC (D-016). Bind a yoke button or key to `sim/operation/intercom_ptt` (`contact_atc_ptt` opens X-Plane's own ATC, verified).
+- Load the AeroSphere PiperWarrior on KDWH 17R. Run `npm run probe:datarefs -- --seconds 30` and press PTT a few times during the run.
+- ☑ wind source, ☑ magnetic variation sign, ☑ base64 strings on WS, ☑ track semantics.
+- ☑ PTT press/release on `intercom_ptt` (command events are not quantized to the dataref rate), ☑ updates while paused (none; paused flag first), ☑ COM2 selection, ☑ `gps_nav_id` with a GPS plan.
+- ☑ sim clock 1:1 with wall clock when unpaused. Zulu can jump, so time logic uses the wall clock.
+- ☐ reconnect across a sim restart while the app is running (only remaining Phase 1 check).
+- `npm run dev` → X-Plane source → record 10 min → replay.
+
+## Phase 2 — Flight context
+- ☐ Navdata importer: apt.dat (runways, freqs), earth_fix/nav/awy, CIFP, OpenAir airspace, atc.dat. Cycle tracking, R-tree.
+- ☐ Geo library with property tests.
+- ☐ Flight plan model and editor. X-Plane `.fms` import/export. Route string parser (airways, DCT). ForeFlight: investigate exported route formats (FPL/GPX/KML), no private APIs.
+- ☐ MapLibre map: aircraft, track, filed and cleared routes, airports, fixes, runways, approach overlay (offline vector style, no paid tiles).
+- ☐ Flight state FSM, detectors, EventBus. Mid-flight initialization.
+- **Exit:** replaying a KDWH→KGLS recording produces the expected phase and event sequence (golden test).
+
+## Phase 3 — AI communications (vertical slice, part 2)
+- ☐ Secrets (safeStorage), settings, pricing registry, CostMeter, BudgetGuard.
+- ☐ Audio: capture and playback worklets, device selection, PTT state machine (keyboard in-app, X-Plane command, uiohook global).
+- ☐ `OpenAIRealtimeProvider` + `MockAiProvider`. ToolRouter with read tools only.
+- ☐ Static ATC prompt v1. `[RADAR]` context items.
+- ☐ **Slice demo:** pilot asks "Houston, N31634, say my altitude and distance to FOMAH". The model answers correctly from tools and telemetry.
+- ☐ Proactive transmissions through ControllerTask (altitude deviation as the first one).
+- ☐ Transcript panel. Usage dashboard.
+- ☐ Benchmark harness: recorded sessions × models → latency, cost per hour, phraseology accuracy.
+
+## Phase 4 — Basic IFR ATC
+- ☐ ClearanceStore, validation rules, phraseology renderer (number pronunciation tests).
+- ☐ IFR clearance (CRAFT), squawk assignment, readback evaluation and corrections.
+- ☐ Facility routing by frequency. Handoffs. Compliance monitoring. Direct-to.
+- ☐ Transcript audit vs clearance slots.
+
+## Phase 5 — Instrument approaches
+- ☐ CIFP leg model (IF/TF/DF/CA/HM…), transitions, restrictions.
+- ☐ Approach clearance timing, IAF and FAF crossing, tower handoff, missed approach and holds.
+- ☐ Scope the FAA MVA import (D-008). Constrained vectoring only if it is verified.
+
+## Phase 6 — Realism and training
+- ☐ Multiple voices (per-facility sessions), radio FX (band-pass, static, squelch tail).
+- ☐ Weather-aware runway selection. ATIS generation from sim weather (labeled as simulated).
+- ☐ Post-flight debrief. Instructor mode.
+- ☐ Scenario system. Generated traffic (tracked by the engine only). Emergencies and NORDO.
+
+## Phase 7 — Distribution
+- ☐ electron-builder: macOS universal (arm64 + x64) DMG, Windows NSIS. Signing and notarization (D-015).
+- ☐ Docs, performance profiling, crash reporting (local only by default).

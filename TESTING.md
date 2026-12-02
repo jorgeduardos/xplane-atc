@@ -1,0 +1,63 @@
+# Testing
+
+## Layers
+
+| Layer | Tool | Scope |
+|---|---|---|
+| Unit | Vitest | geo math (property tests with `fast-check`), unit conversion, phraseology rendering, parsers (apt.dat, CIFP, OpenAir, atc.dat) on small fixtures, detectors, FSM transitions, validation rules, readback comparison, cost math |
+| Contract | Vitest | zod schemas for IPC, tool args and results. JSON Schema export snapshot. Outbound X-Plane message allowlist (read-only guarantee) |
+| Integration | Vitest | `ReplayAdapter` → normalizer → FSM → events → AtcEngine → `MockAiProvider` (with a real ToolRouter). Golden event and transmission sequences |
+| Navdata integration | Vitest (opt-in: `XPLANE_ROOT` env) | import the real installed data and assert the scenario expectations in ATC_ENGINE §7. Skipped in CI |
+| Live sim | manual + `probe:datarefs` | dataref availability, rates, PTT command latency |
+| E2E | Playwright (Electron) | app launches with mock sim and mock AI. Dashboard updates. Settings persist. The API key never appears in renderer memory or the DOM |
+| AI benchmark | custom runner (paid, manual) | recorded sessions × model → latency p50/p95, cost per hour, transcript-audit error rate, readback-check accuracy |
+
+No unit or integration test may call OpenAI or require X-Plane.
+
+## Mocks and recordings
+
+- **MockSimAdapter**: deterministic kinematic scripts (`fixtures/scenarios/*.json`): takeoff roll, climb to altitude, turn, level, deviation injection, frequency change, squawk change, missed approach, pause, disconnect.
+- **Recordings**: `RawFrame` NDJSON (gzipped) with a header (sim version, aircraft, dataref map, app version). Replay is speed-adjustable and deterministic (monotonic timestamps).
+- **MockAiProvider**: scripted dialogues. Pilot lines come in as text. Assertions cover tool calls and ControllerTask output.
+
+## Initial end-to-end scenario (fixture, not production code)
+
+`fixtures/scenarios/kdwh-kgls-rnav14.json`: PA-28-161, callsign N31634, IFR
+KDWH 17R → KGLS RNAV (GPS) 14 via FOMAH, 3,000 ft, start on the runway.
+
+Steps and expected behavior:
+1. Pilot requests IFR clearance on Clearance Delivery (or Tower if Delivery is unavailable in navdata) → clearance with squawk → correct readback → no correction.
+2. Takeoff request → takeoff clearance 17R → airborne → handoff to departure.
+3. Check-in → radar contact → route and altitude.
+4. Approach → direct FOMAH, cross at or above 3,000, cleared RNAV 14 approach → contact tower before SWANE.
+5. Landing clearance → landed → exit and ground.
+
+Fault injections (each its own test):
+- incorrect altitude readback (2,000 vs 3,000) → correction phrase, nothing instructional,
+- unexpected turn > 30° off the cleared route → route-deviation call,
+- altitude bust ±300 ft → altitude call once per cooldown,
+- tuning a wrong frequency at handoff → silence on that frequency, then (after timeout) the previous facility tries on the old frequency,
+- missed approach at the MAP → missed-approach handling and re-sequencing,
+- telemetry stall 15 s airborne → radar-contact-lost behavior. No position-based instructions.
+
+## Commands
+
+```
+npm test            # unit + contract + integration
+XPLANE_ROOT=… npm test  # adds installed-data checks
+npm run probe:datarefs  # live sim
+```
+
+## Current coverage (Phase 1)
+
+| Test | What it proves |
+|---|---|
+| `unit/units` | conversions, angle math, octal squawk formatting |
+| `unit/normalizer` | sim units → schema, null-not-zero, mag var derivation, track hold, stale vs paused, base64 strings |
+| `unit/xplane-adapter` | resolve → subscribe → merged frames, read-only guarantee, no-flight state, missing optional and required refs, subscribe-failure isolation, reconnect with ID re-resolution, unreachable backoff, PTT commands |
+| `unit/telemetry-service` | staleness watchdog emits once, recovers, ignores pause |
+| `unit/boundaries` | core/shared never import electron/main/renderer. The preload imports only electron and the zod-free contract |
+| `integration/record-replay` | mock → recorder → replay gives identical normalized telemetry. The mock scenario behaves as scripted |
+| `integration/installed-datarefs` (opt-in) | every catalogue DataRef exists in the installed sim with the expected type |
+
+Playwright E2E is deferred to Phase 3, when there are user flows worth automating. Phase 1 was smoke-tested by launching the built app in mock mode and against an absent sim.

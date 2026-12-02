@@ -1,0 +1,51 @@
+{
+  "name": "KDWH 17R departure (mock kinematics)",
+  "_sources": {
+    "initial.latDeg/lonDeg": "KDWH RW17R threshold, X-Plane 12.4.4 Resources/default data/CIFP/KDWH.dat RWY record (N30°04'14.04\" W095°33'15.88\"), AIRAC 2406",
+    "initial.groundElevationFt": "KDWH RW17R threshold elevation 152 ft, same CIFP record",
+    "initial.headingTrueDeg": "172.8°, computed from apt.dat runway ends 17R (30.0733140,-95.5548140) to 35L (30.0541940,-95.5520190)",
+    "initial.com1Khz": "KDWH TWR 118.400, apt.dat row 1054",
+    "initial.com1StbyKhz": "KDWH APP/DEP 119.700, apt.dat row 1056",
+    "initial.magVarEastDeg": "MOCK VALUE ONLY, not navdata",
+    "weather/baro": "MOCK VALUES ONLY",
+    "segments": "Arbitrary mock maneuvers for exercising telemetry, not an ATC procedure"
+  },
+  "aircraft": { "icao": "PA28-161", "tail": "N31634", "uiName": "Mock Piper Warrior" },
+  "initial": {
+    "latDeg": 30.070566666666668,
+    "lonDeg": -95.55441111111111,
+    "altMslFt": 152,
+    "groundElevationFt": 152,
+    "headingTrueDeg": 172.8,
+    "gsKt": 0,
+    "magVarEastDeg": 2.0,
+    "com1Khz": 118400,
+    "com1StbyKhz": 119700,
+    "com2Khz": 121800,
+    "com2StbyKhz": 128375,
+    "xpdrCode": 1200,
+    "xpdrMode": 1,
+    "baroInHg": 30.01,
+    "qnhInHg": 30.01,
+    "windDirTrueDeg": 160,
+    "windKt": 8,
+    "visSm": 10,
+    "oatC": 22
+  },
+  "segments": [
+    { "label": "lined up, holding", "durationS": 15, "onGround": true },
+    { "label": "transponder alt", "durationS": 3, "onGround": true, "xpdrMode": 3 },
+    { "label": "takeoff roll", "durationS": 20, "onGround": true, "targetGsKt": 65, "accelKtPerS": 3.5 },
+    { "label": "initial climb", "durationS": 120, "targetGsKt": 75, "targetAltMslFt": 2000, "vsFpm": 700 },
+    { "label": "turn left, continue climb", "durationS": 90, "targetHeadingTrueDeg": 110, "targetAltMslFt": 3000, "vsFpm": 600, "targetGsKt": 95 },
+    { "label": "level 3000", "durationS": 60, "targetHeadingTrueDeg": 110, "targetAltMslFt": 3000 },
+    { "label": "PTT test", "durationS": 3, "targetAltMslFt": 3000, "pttDown": true },
+    { "label": "frequency change to departure", "durationS": 30, "targetAltMslFt": 3000, "com1Khz": 119700, "com1StbyKhz": 118400 },
+    { "label": "altitude deviation (+350 ft)", "durationS": 60, "targetAltMslFt": 3350, "vsFpm": 400 },
+    { "label": "correct back to 3000", "durationS": 60, "targetAltMslFt": 3000, "vsFpm": 400 },
+    { "label": "sim paused", "durationS": 8, "paused": true },
+    { "label": "telemetry dropout", "durationS": 5, "dropout": true },
+    { "label": "cruise", "durationS": 300, "targetAltMslFt": 3000 }
+  ],
+  "loop": true
+}

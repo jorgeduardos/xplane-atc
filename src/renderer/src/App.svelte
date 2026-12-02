@@ -1,0 +1,36 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { app } from './lib/state.svelte';
+  import StatusBar from './lib/components/StatusBar.svelte';
+  import TelemetryPanel from './lib/components/TelemetryPanel.svelte';
+  import SourcePanel from './lib/components/SourcePanel.svelte';
+  import DevPanel from './lib/components/DevPanel.svelte';
+
+  let tab = $state<'dashboard' | 'developer'>('dashboard');
+  onMount(() => app.init());
+</script>
+
+<div class="flex h-full flex-col">
+  <StatusBar />
+  <nav class="flex gap-1 border-b border-edge bg-panel px-3 text-xs">
+    {#each [['dashboard', 'Dashboard'], ['developer', 'Developer']] as [id, label] (id)}
+      <button
+        class="border-b-2 px-3 py-2 font-medium {tab === id
+          ? 'border-info text-ink'
+          : 'border-transparent text-dim hover:text-ink'}"
+        onclick={() => (tab = id as typeof tab)}
+      >
+        {label}
+      </button>
+    {/each}
+    <span class="ml-auto self-center text-[10px] tracking-wider text-dim uppercase">
+      Simulation only, not for real-world navigation
+    </span>
+  </nav>
+  <main class="grid min-h-0 flex-1 grid-cols-[1fr_300px] gap-4 p-4">
+    <div class="min-h-0 overflow-auto">
+      {#if tab === 'dashboard'}<TelemetryPanel />{:else}<DevPanel />{/if}
+    </div>
+    <aside class="min-h-0 overflow-auto"><SourcePanel /></aside>
+  </main>
+</div>

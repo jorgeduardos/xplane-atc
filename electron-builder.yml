@@ -1,0 +1,15 @@
+appId: local.xplane-atc
+productName: X-Plane ATC
+directories:
+  buildResources: build
+  output: dist
+files:
+  - out/**
+  - package.json
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  identity: null # personal use, unsigned (DECISIONS D-015)
+win:
+  target: nsis

@@ -1,0 +1,37 @@
+import { z } from 'zod';
+import type { SimSettings, SimSource } from './ipc-contract';
+
+// IPC contract between main and renderer. Every renderer → main payload is
+// validated in main with these schemas (renderer is untrusted).
+
+export const SimSourceSchema = z.enum([
+  'xplane-web',
+  'mock',
+  'replay',
+]) satisfies z.ZodType<SimSource>;
+
+export const SimSettingsSchema = z.object({
+  source: SimSourceSchema,
+  host: z
+    .string()
+    .min(1)
+    .max(253)
+    .regex(/^[A-Za-z0-9.-]+$/),
+  port: z.number().int().min(1).max(65535),
+  staleAfterMs: z.number().int().min(300).max(10_000),
+  replayPath: z.string().max(4096).nullable(),
+  replaySpeed: z.number().min(0.25).max(16),
+  mockSpeed: z.number().min(0.25).max(16),
+}) satisfies z.ZodType<SimSettings>;
+
+export const DEFAULT_SIM_SETTINGS: SimSettings = {
+  source: 'xplane-web',
+  host: 'localhost',
+  port: 8086,
+  staleAfterMs: 1500,
+  replayPath: null,
+  replaySpeed: 1,
+  mockSpeed: 1,
+};
+
+export * from './ipc-contract';
