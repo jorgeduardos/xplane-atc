@@ -10,11 +10,20 @@ Kept as specified. `electron-vite` gives one Vite config for main, preload and
 renderer with HMR. Alternative considered: Tauri (smaller binaries). Rejected
 because the core needs Node (ws, SQLite, native PTT hook) and the team stack is TS.
 
-### D-002 SQLite driver: `better-sqlite3` — Accepted (2026-12-02)
-Synchronous, fast, mature. It needs `electron-rebuild` per Electron ABI and
-platform (handled by electron-builder `install-app-deps`). Alternative:
-`node:sqlite` (no native build). Revisit if Electron's bundled Node marks it
-stable and it supports R-tree. Navdata import performance matters (apt.dat is large).
+### D-002 SQLite driver: `node:sqlite` (built in) — Accepted (2026-12-02, revised)
+Originally `better-sqlite3`. Switched during Phase 2 after verifying that `node:sqlite`
+(`DatabaseSync`) works in **both** Node 24 (Vitest) and Electron 45's bundled Node, with
+R-tree and FTS5 compiled in.
+- **For:** no native module, so there is no `electron-rebuild` and no ABI mismatch between
+  the Node test runtime and Electron. electron-builder doesn't need `install-app-deps`, and
+  cross-building the Windows package from a Mac is simpler. The API is synchronous like better-sqlite3.
+- **Against:** Node still labels it *release candidate*, and it emits an
+  ExperimentalWarning on first use. It is somewhat slower than better-sqlite3 for bulk
+  inserts, and it has fewer conveniences (no `.transaction()` helper; we use `tx()` in `core/navdata/db.ts`).
+- **Measured:** a full import of the installed AIRAC 2406 data takes about 7 s and produces a 100 MB DB.
+  Re-import is skipped when the files are unchanged (size + mtime fingerprint).
+- **Revert path:** only `core/navdata/db.ts`, `importer.ts` and `repository.ts` touch the driver.
+  Switching back to better-sqlite3 is a mechanical change if Node removes or changes the API.
 
 ### D-003 Push-to-talk input — Accepted (2026-12-02)
 Three sources feed one PTT state machine (any source down = keyed):
@@ -83,3 +92,12 @@ The user keeps X-Plane's ATC off. **Verified live:** pressing a key bound to
 cannot be shared. Push-to-talk is bound to `sim/operation/intercom_ptt` instead
 (X-Plane Settings → Keyboard or Joystick). Phase 3 setup should detect an existing
 `contact_atc_ptt` binding and advise rebinding.
+
+### D-017 Navdata parsing validates by hand, not with zod — Accepted (2026-12-02)
+CLAUDE.md rule 6 calls for zod at every boundary. The X-Plane navdata files are about
+2 M fixed-format lines, and per-row zod parsing would multiply import time for no extra safety.
+Each parser instead checks every field it uses (numeric parse, range, required identifiers)
+and **counts** rejects. Counts are stored per dataset in `datasets.rejected` and shown to the user. A
+malformed line is dropped, never guessed. Data that crosses IPC or reaches the AI goes through
+zod as usual. Hand validation stays confined to `src/core/navdata/parsers`.
+

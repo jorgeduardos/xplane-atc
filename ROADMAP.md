@@ -31,8 +31,9 @@ function calling.**
 - `npm run dev` → X-Plane source → record 10 min → replay.
 
 ## Phase 2 — Flight context
-- ☐ Navdata importer: apt.dat (runways, freqs), earth_fix/nav/awy, CIFP, OpenAir airspace, atc.dat. Cycle tracking, R-tree.
-- ☐ Geo library with property tests.
+- ☑ Navdata importer: apt.dat (runways, freqs, Custom Scenery overrides), earth_fix/nav/awy, OpenAir airspace, atc.dat → node:sqlite with R-tree, cycle and fingerprint tracking. CIFP parsed lazily per airport (legs, fix roles, transitions/final/missed). Verified against installed 2406 data (opt-in test).
+  - ☐ Not yet: wire into main process (first-run import, progress UI, X-Plane folder picker). Not imported: markers, GS, FPAP/GLS, holds file (earth_hold.dat). CIFP leg geometry (arcs, CF/DF construction) is Phase 5.
+- ☑ Geo library (great circle, cross/along track, wind triangle, turn radius, intercepts, descent, point in polygon) with unit tests. ☐ property tests.
 - ☐ Flight plan model and editor. X-Plane `.fms` import/export. Route string parser (airways, DCT). ForeFlight: investigate exported route formats (FPL/GPX/KML), no private APIs.
 - ☐ MapLibre map: aircraft, track, filed and cleared routes, airports, fixes, runways, approach overlay (offline vector style, no paid tiles).
 - ☐ Flight state FSM, detectors, EventBus. Mid-flight initialization.

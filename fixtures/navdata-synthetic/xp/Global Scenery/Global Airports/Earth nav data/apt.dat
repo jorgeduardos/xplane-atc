@@ -1,0 +1,21 @@
+I
+1200 Version - data cycle 9999, build 0, synthetic test data.
+
+1    100 0 0 ZZAA Synthetic Field One
+1302 icao_code ZZAA
+1302 region_code ZZ
+1302 transition_alt 9000
+1302 datum_lat -30.000000
+1302 datum_lon -20.000000
+100 30.00 1 0 0.25 0 2 1 09 -30.00000000 -20.01000000 60 0 2 0 0 0 27 -30.00000000 -19.99000000 0 0 2 0 0 0
+1050 122000 SYN ATIS
+1053 121000 SYN GND
+1054 118000 SYN TWR
+1055 125000 SYN APP
+
+1    200 0 0 ZZBB Synthetic Legacy Field
+100 20.00 2 0 0.25 0 2 1 18 -30.50000000 -20.50000000 0 0 2 0 0 0 36 -30.51000000 -20.50000000 0 0 2 0 0 0
+51 12267 SYN CTAF
+
+17     0 0 0 ZZHP Synthetic Heliport Without Position
+99

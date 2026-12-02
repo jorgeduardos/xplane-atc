@@ -7,7 +7,8 @@
 | Unit | Vitest | geo math (property tests with `fast-check`), unit conversion, phraseology rendering, parsers (apt.dat, CIFP, OpenAir, atc.dat) on small fixtures, detectors, FSM transitions, validation rules, readback comparison, cost math |
 | Contract | Vitest | zod schemas for IPC, tool args and results. JSON Schema export snapshot. Outbound X-Plane message allowlist (read-only guarantee) |
 | Integration | Vitest | `ReplayAdapter` → normalizer → FSM → events → AtcEngine → `MockAiProvider` (with a real ToolRouter). Golden event and transmission sequences |
-| Navdata integration | Vitest (opt-in: `XPLANE_ROOT` env) | import the real installed data and assert the scenario expectations in ATC_ENGINE §7. Skipped in CI |
+| Navdata parsers / repository | Vitest | `tests/unit/navdata`, run on `fixtures/navdata-synthetic` (invented ZZ* idents in the open South Atlantic, no real data) through the full import → query pipeline |
+| Navdata integration | Vitest (opt-in: `XPLANE_ROOT` env) | `tests/integration/installed-navdata.test.ts` imports the real installed data (~7 s) and asserts the scenario expectations in ATC_ENGINE §7. Skipped in CI |
 | Live sim | manual + `probe:datarefs` | dataref availability, rates, PTT command latency |
 | E2E | Playwright (Electron) | app launches with mock sim and mock AI. Dashboard updates. Settings persist. The API key never appears in renderer memory or the DOM |
 | AI benchmark | custom runner (paid, manual) | recorded sessions × model → latency p50/p95, cost per hour, transcript-audit error rate, readback-check accuracy |

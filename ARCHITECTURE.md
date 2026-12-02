@@ -96,12 +96,12 @@ xplane-atc/
 │       ├── ai/                  # AiProvider, openai-realtime, mock, tools, prompts
 │       ├── audio/               # PTT state machine, transmission queue (main side)
 │       ├── cost/                # pricing registry, usage meter, budget guard
-│       ├── storage/             # SQLite (better-sqlite3), migrations
+│       ├── storage/             # SQLite (node:sqlite, D-002), migrations
 │       └── debrief/             # measured deviations + AI narrative
 ├── fixtures/
 │   ├── scenarios/kdwh-kgls-rnav14.json
 │   ├── telemetry/               # recorded sessions (NDJSON, gzipped)
-│   └── navdata/                 # tiny, license-safe excerpts for unit tests
+│   └── navdata-synthetic/       # invented ZZ* data in the formats, for unit tests
 ├── tests/
 │   ├── unit/ integration/ e2e/  # vitest / vitest / playwright-electron
 └── docs (root *.md)
