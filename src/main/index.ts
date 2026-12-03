@@ -1,7 +1,13 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { AirportIdentSchema, IPC, type RawFrameView, type SimSettings } from '../shared/ipc';
+import {
+  AirportIdentSchema,
+  IPC,
+  MapFeaturesRequestSchema,
+  type RawFrameView,
+  type SimSettings,
+} from '../shared/ipc';
 import { TelemetryService } from '../core/telemetry/TelemetryService';
 import { XPlaneWebAdapter } from '../core/sim/xplane/XPlaneWebAdapter';
 import { MockSimAdapter, MockScenarioSchema } from '../core/sim/mock/MockSimAdapter';
@@ -12,6 +18,7 @@ import { SettingsStore } from './settings';
 import { NavDataManager, checkXPlaneRoot, detectXPlaneRoot } from './navdata';
 import { DEFAULT_REQUEST, FlightPlanStore } from './flightplan';
 import { FlightStateService } from './flightstate';
+import { mapNavFeatures } from '../core/map/features';
 import { FlightPlanRequestSchema } from '../core/flightplan';
 import scenarioFlightPlan from '../../fixtures/flightplans/n31634-kdwh-kgls.json';
 import { writeFileSync } from 'node:fs';
@@ -181,6 +188,14 @@ function registerIpc(): void {
     const parsed = AirportIdentSchema.safeParse(ident);
     return parsed.success ? navdata.airportInfo(parsed.data) : null;
   });
+  handle(IPC.mapFeatures, (_e, req) => {
+    const r = MapFeaturesRequestSchema.safeParse(req);
+    const repo = navdata.repository();
+    if (!r.success || !repo) return null;
+    const { zoom, ...box } = r.data;
+    return mapNavFeatures(repo, box, zoom);
+  });
+  handle(IPC.mapPlan, () => flightState.planFeatures());
   handle(IPC.fsGet, () => ({ view: flightState.currentView(), recent: flightState.recent() }));
   handle(IPC.fpGet, () => flightPlans.get());
   handle(IPC.fpBuild, (_e, req) => flightPlans.build(req));
@@ -240,6 +255,7 @@ function wirePushes(): void {
   telemetry.telemetry.on((t) => flightState.onTelemetry(t));
   flightState.view.on((v) => win?.webContents.send(IPC.fsView, v));
   flightState.events.on((e) => win?.webContents.send(IPC.fsEvent, e));
+  flightState.mapPlan.on((p) => win?.webContents.send(IPC.mapPlanPush, p));
   telemetry.telemetry.on((t) => win?.webContents.send(IPC.telemetry, t));
   telemetry.status.on((s) => win?.webContents.send(IPC.status, s));
   let lastRaw = 0;

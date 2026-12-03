@@ -43,4 +43,19 @@ export const AirportIdentSchema = z
   .toUpperCase()
   .regex(/^[A-Z0-9]{2,7}$/);
 
+/** Map viewport request: bounded so one query can't scan the world at high detail. */
+export const MapFeaturesRequestSchema = z
+  .object({
+    minLat: z.number().min(-90).max(90),
+    maxLat: z.number().min(-90).max(90),
+    minLon: z.number().min(-180).max(180),
+    maxLon: z.number().min(-180).max(180),
+    zoom: z.number().min(0).max(24),
+  })
+  .refine(
+    (b) => b.minLat <= b.maxLat && b.minLon <= b.maxLon,
+    'invalid box (antimeridian boxes must be split)',
+  )
+  .refine((b) => b.maxLat - b.minLat <= 30 && b.maxLon - b.minLon <= 40, 'box too large');
+
 export * from './ipc-contract';

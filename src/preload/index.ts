@@ -34,6 +34,9 @@ const api: RendererApi = {
   getFlightState: () => ipcRenderer.invoke(IPC.fsGet),
   onFlightState: (cb) => subscribe(IPC.fsView, cb),
   onFlightEvent: (cb) => subscribe(IPC.fsEvent, cb),
+  getMapFeatures: (req) => ipcRenderer.invoke(IPC.mapFeatures, req),
+  getMapPlan: () => ipcRenderer.invoke(IPC.mapPlan),
+  onMapPlan: (cb) => subscribe(IPC.mapPlanPush, cb),
 };
 
 contextBridge.exposeInMainWorld('atc', api);

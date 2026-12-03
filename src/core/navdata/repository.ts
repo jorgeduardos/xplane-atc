@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { bboxAround, distanceNm, pointInPolygon, type LatLon } from '../geo/geo';
+import { bboxAround, distanceNm, pointInPolygon, type BBox, type LatLon } from '../geo/geo';
 import { limitToFtMsl } from './parsers/openAir';
 import { assembleProcedures, parseCifp, type CifpFile, type Procedure } from './parsers/cifp';
 import type {
@@ -257,6 +257,88 @@ export class NavDataRepository {
   }
 
   // ---- fixes / navaids ---------------------------------------------------------
+
+  // ---- bounding-box queries (map) ------------------------------------------
+  // Boxes must not cross the antimeridian (minLon <= maxLon); callers split them.
+
+  airportsInBox(b: BBox, limit: number, types: Airport['type'][] = ['land']): Airport[] {
+    const rows = this.db
+      .prepare(
+        `SELECT a.* FROM airports_rt r JOIN airports a ON a.id = r.id
+         WHERE r.min_lat <= ? AND r.max_lat >= ? AND r.min_lon <= ? AND r.max_lon >= ?`,
+      )
+      .all(b.maxLat, b.minLat, b.maxLon, b.minLon) as unknown as AirportRow[];
+    // Prefer airports with ICAO codes (larger fields) when thinning.
+    return rows
+      .filter((r) => types.includes(r.type))
+      .sort((x, y) => Number(y.icao_code !== null) - Number(x.icao_code !== null))
+      .slice(0, limit)
+      .map(toAirport);
+  }
+
+  fixesInBox(b: BBox, limit: number): Fix[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT f.ident, f.lat, f.lon, f.terminal, f.region FROM fixes_rt r JOIN fixes f ON f.id = r.id
+           WHERE r.min_lat <= ? AND r.max_lat >= ? AND r.min_lon <= ? AND r.max_lon >= ? LIMIT ?`,
+        )
+        .all(b.maxLat, b.minLat, b.maxLon, b.minLon, limit) as unknown as Fix[]
+    ).map((r) => ({ ...r }));
+  }
+
+  navaidsInBox(b: BBox, limit: number, types: NavaidType[] = ['VOR', 'NDB']): Navaid[] {
+    const rows = this.db
+      .prepare(
+        `SELECT n.* FROM navaids_rt r JOIN navaids n ON n.id = r.id
+         WHERE r.min_lat <= ? AND r.max_lat >= ? AND r.min_lon <= ? AND r.max_lon >= ?`,
+      )
+      .all(b.maxLat, b.minLat, b.maxLon, b.minLon) as Record<string, unknown>[];
+    return rows
+      .filter((r) => types.includes(r['type'] as NavaidType))
+      .slice(0, limit)
+      .map((r) => ({
+        ident: r['ident'] as string,
+        type: r['type'] as NavaidType,
+        lat: r['lat'] as number,
+        lon: r['lon'] as number,
+        elevationFt: r['elevation_ft'] as number,
+        khz: r['khz'] as number,
+        rangeNm: r['range_nm'] as number,
+        terminal: (r['terminal'] as string | null) ?? null,
+        region: r['region'] as string,
+        name: r['name'] as string,
+        aux: r['aux'] as number,
+        runway: (r['runway'] as string | null) ?? null,
+      }));
+  }
+
+  airspacesInBox(b: BBox, classes: string[], limit: number): Airspace[] {
+    const rows = this.db
+      .prepare(
+        `SELECT a.* FROM airspaces_rt r JOIN airspaces a ON a.id = r.id
+         WHERE r.min_lat <= ? AND r.max_lat >= ? AND r.min_lon <= ? AND r.max_lon >= ?`,
+      )
+      .all(b.maxLat, b.minLat, b.maxLon, b.minLon) as {
+      id: number;
+      cls: string;
+      name: string;
+      floor_json: string;
+      ceiling_json: string;
+      ring_json: string;
+    }[];
+    return rows
+      .filter((r) => classes.includes(r.cls))
+      .slice(0, limit)
+      .map((r) => ({
+        id: r.id,
+        cls: r.cls,
+        name: r.name,
+        floor: JSON.parse(r.floor_json) as AltitudeLimit,
+        ceiling: JSON.parse(r.ceiling_json) as AltitudeLimit,
+        ring: JSON.parse(r.ring_json) as LatLon[],
+      }));
+  }
 
   fixes(ident: string): Fix[] {
     return (

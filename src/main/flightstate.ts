@@ -11,6 +11,8 @@ import { Emitter } from '../core/util/emitter';
 import type { FlightStateView } from '../shared/ipc';
 import type { NormalizedTelemetry } from '../shared/telemetry';
 import type { NavDataManager } from './navdata';
+import { mapPlanFeatures } from '../core/map/features';
+import type { MapPlanFeatures } from '../shared/geojson';
 
 const NEARBY_REFRESH_MS = 30_000;
 const NEARBY_RADIUS_NM = 15;
@@ -23,6 +25,7 @@ const NEARBY_RADIUS_NM = 15;
 export class FlightStateService {
   readonly events = new Emitter<AnyFlightEvent>();
   readonly view = new Emitter<FlightStateView>();
+  readonly mapPlan = new Emitter<MapPlanFeatures>();
   private engine = new FlightStateEngine();
   private readonly bus = new EventBus({
     cooldownMs: { 'runway.entered': 30_000, 'runway.exited': 30_000, 'aircraft.moving': 60_000 },
@@ -49,6 +52,10 @@ export class FlightStateService {
   /** Telemetry source switched (new flight): forget the inferred phase. */
   resetSession(): void {
     this.rebuild(true);
+  }
+
+  planFeatures(): MapPlanFeatures {
+    return mapPlanFeatures(this.ctx);
   }
 
   recent(): AnyFlightEvent[] {
@@ -98,6 +105,7 @@ export class FlightStateService {
     this.engine.setContext(this.ctx);
     this.lastNearbyAt = -Infinity;
     this.view.emit(this.currentView());
+    this.mapPlan.emit(this.planFeatures());
   }
 
   private refreshNearby(t: NormalizedTelemetry): void {

@@ -4,6 +4,9 @@ import type { NormalizedTelemetry } from './telemetry';
 import type { FlightPlan } from '../core/flightplan/types';
 import type { FlightPlanRequest } from '../core/flightplan/build';
 import type { AnyFlightEvent, FlightPhase } from '../core/events/types';
+import type { MapNavFeatures, MapPlanFeatures } from './geojson';
+
+export type { MapNavFeatures, MapPlanFeatures };
 
 export type { FlightPlan, FlightPlanRequest, AnyFlightEvent, FlightPhase };
 
@@ -131,6 +134,17 @@ export interface RendererApi {
   getFlightState(): Promise<{ view: FlightStateView; recent: AnyFlightEvent[] }>;
   onFlightState(cb: (v: FlightStateView) => void): () => void;
   onFlightEvent(cb: (e: AnyFlightEvent) => void): () => void;
+  getMapFeatures(req: MapFeaturesRequest): Promise<MapNavFeatures | null>;
+  getMapPlan(): Promise<MapPlanFeatures>;
+  onMapPlan(cb: (p: MapPlanFeatures) => void): () => void;
+}
+
+export interface MapFeaturesRequest {
+  minLat: number;
+  maxLat: number;
+  minLon: number;
+  maxLon: number;
+  zoom: number;
 }
 
 export const IPC = {
@@ -156,4 +170,7 @@ export const IPC = {
   fsGet: 'flightstate:get',
   fsView: 'push:flightstate',
   fsEvent: 'push:flight-event',
+  mapFeatures: 'map:features',
+  mapPlan: 'map:plan',
+  mapPlanPush: 'push:map-plan',
 } as const;

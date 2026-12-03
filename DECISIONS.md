@@ -101,3 +101,13 @@ and **counts** rejects. Counts are stored per dataset in `datasets.rejected` and
 malformed line is dropped, never guessed. Data that crosses IPC or reaches the AI goes through
 zod as usual. Hand validation stays confined to `src/core/navdata/parsers`.
 
+
+### D-018 Offline map: MapLibre, no tiles, no glyph server — Accepted (2026-12-03)
+The map uses MapLibre GL (BSD-3-Clause). Its CSP build runs the worker from `'self'`, so
+the renderer CSP is unchanged. The style has only a background layer: **no basemap tiles and
+no network requests.** Everything drawn comes from the installed navdata, queried per
+viewport over IPC (`map:features`, bbox validated with zod and capped at 30°×40°, thinned by
+zoom in `src/core/map/features.ts`). Text labels are DOM markers because MapLibre symbol text
+needs glyph PBFs, which would mean fetching or bundling font files. Airspace shown: classes
+B, C and D from the OpenAir data. Coastlines/terrain are deliberately absent; a bundled
+open basemap (e.g. Natural Earth) can be added later if wanted.

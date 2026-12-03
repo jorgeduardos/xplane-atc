@@ -76,7 +76,7 @@ xplane-atc/
 │   ├── preload/                 # contextBridge API (typed from shared/ipc)
 │   ├── renderer/                # Svelte 5 + Tailwind UI
 │   │   ├── lib/audio/           # capture + playback worklets, radio FX
-│   │   ├── lib/map/             # MapLibre layers
+│   │   ├── lib/components/MapPanel.svelte  # MapLibre (D-018); layers from core/map
 │   │   └── routes/…             # dashboard, plan, comms, settings, usage, dev
 │   ├── shared/                  # types + zod schemas shared across processes
 │   │   ├── ipc.ts               # channel contracts
