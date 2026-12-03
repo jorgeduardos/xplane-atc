@@ -61,10 +61,13 @@ function calling.**
 - ☐ Session rotation seeds a summary (currently rotates at 55 min with a fresh context).
 
 ## Phase 4 — Basic IFR ATC
-- ☐ ClearanceStore, validation rules, phraseology renderer (number pronunciation tests).
-- ☐ IFR clearance (CRAFT), squawk assignment, readback evaluation and corrections.
-- ☐ Facility routing by frequency. Handoffs. Compliance monitoring. Direct-to.
-- ☐ Transcript audit vs clearance slots.
+- ☑ **Part 1:** `AtcEngine` (clearance store, validation, phraseology renderer with spoken-form tests), IFR clearance (CRAFT from the filed plan and navdata), squawk allocation, readback evaluation with corrections, altitude assignment, direct-to, `[ATC STATE]` context item, prompt `atc-v2`. Compliance: altitude deviation (moved from Phase 3), squawk mismatch, no-readback prompt. Comms tab shows active clearances. Offline mock handles typed clearance requests and readbacks.
+  - Altitudes below the filed cruise are refused: no MEA/MVA data to validate them. Descent comes with approach clearances (Phase 5).
+  - Direct-to only to fixes ahead on the cleared route (off-route directs need MEA data).
+  - No flight levels yet (≤ 17,900 ft). SIDs are spoken by identifier only.
+- ☐ **Part 2:** facility routing and handoffs (tower → departure after takeoff, departure → center/approach at boundaries, "contact … on …" with navdata frequencies), check-in handling, frequency-change compliance.
+- ☐ Transcript audit: compare what the model actually said with the clearance slots.
+- ☐ Global push-to-talk key (`uiohook-napi`, D-003 source 2).
 
 ## Phase 5 — Instrument approaches
 - ☐ CIFP leg model (IF/TF/DF/CA/HM…), transitions, restrictions.

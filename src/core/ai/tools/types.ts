@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import type { AtcEngine } from '../../atc/AtcEngine';
 import type { FlightPhase } from '../../events/types';
 import type { FlightPlan } from '../../flightplan/types';
 import type { FlightSnapshot } from '../../flightstate/FlightStateEngine';
@@ -19,13 +20,18 @@ export interface ToolResult<T = unknown> {
   meta: { at: string; sources: DataSource[]; navCycle?: string; units: Record<string, string> };
 }
 
-/** Read-only access to core services. Tools never write through this. */
+/**
+ * Access to core services. Read tools only read; mutation tools may only call
+ * AtcEngine proposal methods, which validate before changing state.
+ */
 export interface ToolContext {
   nowMs(): number;
   telemetry(): NormalizedTelemetry | null;
   flight(): { phase: FlightPhase | null; snapshot: FlightSnapshot | null };
   plan(): FlightPlan | null;
   nav(): NavDataRepository | null;
+  /** ATC engine for mutation tools; they propose, the engine validates. */
+  atc?: () => AtcEngine | null;
 }
 
 export type ToolClass = 'read' | 'mutation';

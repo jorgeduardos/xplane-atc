@@ -119,3 +119,11 @@ open basemap (e.g. Natural Earth) can be added later if wanted.
 - **Runaway guard.** At most 3 tool→response rounds per turn. Tool output is capped at 6,000 characters, arguments at 2,000.
 - **Unpriced model = refuse.** The OpenAI provider won't start for a model missing from `pricing.json` (no unmetered spend).
 - **Mic only when connected** to OpenAI. Permissions: only `media` (audio) for our own renderer; everything else denied.
+
+### D-020 Phase 4 ATC engine choices — Accepted (2026-12-03)
+- **Specific tools instead of a generic `issue_clearance`:** `issue_ifr_clearance` (no args: the engine builds everything from the plan and navdata), `assign_altitude`, `clear_direct`, `record_pilot_readback`, and the read tool `get_active_clearances`. A rejected proposal returns its reasons and tells the model to say "unable". This replaces the separate `validate_proposed_clearance` dry run. Narrow schemas give the model less to get wrong, and a rejection is already a dry run.
+- **Initial altitude (training assumption):** the filed cruise, capped at the ceiling of the atc.dat TRACON polygon over the departure airport, with "expect <cruise> one zero minutes after departure" when capped. Real facilities publish their own initial altitudes (SIDs, letters of agreement), and the installed data doesn't include them.
+- **Altitude floor:** no assignment below min(filed cruise, initial clearance altitude). ATC_ENGINE §8 forbids substitutes for MEA/MVA, so lower altitudes wait for approach clearances.
+- **Readback prompt:** "how do you read?" goes out only if the pilot has not transmitted at all within 20 s of a clearance. If the pilot spoke but the model never called `record_pilot_readback`, the clearance stays "transmitted" and no prompt is sent. This avoids false prompts caused by model omissions.
+- **Squawk allocation:** random discrete octal codes, first digit 1–6. Never 0000, 1200, 7500, 7600, 7700, 7777, or a code ending in 00.
+- **Clearances outlive AI reconnects** (owned by `AiService`, not the socket). They reset when the flight plan changes, or with the reset button.

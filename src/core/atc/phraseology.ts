@@ -94,3 +94,38 @@ export function spokenMiles(nm: number): string {
   const n = Math.max(0, Math.round(nm));
   return `${digits(String(n))} mile${n === 1 ? '' : 's'}`;
 }
+
+/** Squawk codes digit by digit: "4521" → "four five two one". */
+export function spokenSquawk(code: string): string {
+  return digits(code);
+}
+
+const NAME_WORDS: Record<string, string> = {
+  INTL: 'International',
+  RGNL: 'Regional',
+  MUNI: 'Municipal',
+  FLD: 'Field',
+  ARPT: 'Airport',
+  CO: 'County',
+  EXEC: 'Executive',
+  MEM: 'Memorial',
+};
+
+/**
+ * Airport name as navdata gives it, made sayable: abbreviations expanded,
+ * title case, a trailing "Airport" dropped (the template adds it).
+ * "Scholes Intl At Galveston" → "Scholes International At Galveston".
+ */
+export function spokenAirportName(name: string): string {
+  const words = name
+    .replace(/[^A-Za-z0-9' -]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => {
+      const up = w.toUpperCase();
+      if (NAME_WORDS[up]) return NAME_WORDS[up];
+      return w.length <= 1 ? up : up[0] + up.slice(1).toLowerCase();
+    });
+  while (words.length > 1 && words[words.length - 1] === 'Airport') words.pop();
+  return words.join(' ');
+}

@@ -1,0 +1,207 @@
+import { z } from 'zod';
+import type { AtcEngine } from '../../atc/AtcEngine';
+import { slotText } from '../../atc/render';
+import type { IssueOutcome } from '../../atc/types';
+import type { ToolContext, ToolResult, ToolSpec } from './types';
+
+// ATC tools (Phase 4). The model proposes; AtcEngine validates and renders
+// the exact words. A rejected proposal returns the reasons, and the model
+// answers "unable" or "stand by" instead of inventing an instruction.
+
+const meta = (ctx: ToolContext, units: Record<string, string> = {}): ToolResult['meta'] => ({
+  at: new Date(ctx.nowMs()).toISOString(),
+  sources: ['engine'],
+  units,
+});
+
+function engine(ctx: ToolContext): AtcEngine | null {
+  return ctx.atc?.() ?? null;
+}
+
+function unavailable(ctx: ToolContext): ToolResult {
+  return {
+    ok: false,
+    error: { code: 'atc_unavailable', message: 'The ATC engine is not running.' },
+    meta: meta(ctx),
+  };
+}
+
+const SPEAK =
+  'Transmit `say` exactly as written (you may add only filler such as "roger"). Do not change any number, fix or callsign.';
+
+function outcome(ctx: ToolContext, o: IssueOutcome): ToolResult {
+  if (!o.ok)
+    return {
+      ok: false,
+      error: { code: 'rejected', message: o.reasons.join('; ') },
+      data: {
+        reply:
+          'Tell the pilot "unable" (or "stand by"), briefly. Do not issue any other instruction instead.',
+      },
+      meta: meta(ctx),
+    };
+  const c = o.clearance;
+  return {
+    ok: true,
+    data: {
+      clearance_id: c.id,
+      say: c.say,
+      instruction: SPEAK,
+      expect_readback: c.required,
+      reissued: o.reissued,
+      notes: c.notes,
+    },
+    meta: meta(ctx),
+  };
+}
+
+const NoArgs = z.object({}).strict();
+
+/** Keeps each tool's args typed, then widens for the router list. */
+const spec = <A extends z.ZodType>(t: ToolSpec<A>): ToolSpec => t as unknown as ToolSpec;
+
+export const ATC_TOOLS: ToolSpec[] = [
+  spec({
+    name: 'get_active_clearances',
+    class: 'read',
+    description:
+      'What ATC has assigned this aircraft so far: IFR clearance, altitude, squawk, direct-to, and readback status of each clearance.',
+    args: NoArgs,
+    run: (_a, ctx) => {
+      const e = engine(ctx);
+      if (!e) return unavailable(ctx);
+      return {
+        ok: true,
+        data: {
+          active: e.active(),
+          clearances: e
+            .all()
+            .slice(-6)
+            .map((c) => ({
+              id: c.id,
+              kind: c.kind,
+              status: c.status,
+              issued_by: c.issuedBy.name,
+              values: Object.fromEntries(Object.entries(c.slots).map(([k, s]) => [k, slotText(s)])),
+              said: c.say,
+            })),
+        },
+        meta: meta(ctx, { altitudeFt: 'ft', departureFreqKhz: 'kHz' }),
+      };
+    },
+  }),
+  spec({
+    name: 'issue_ifr_clearance',
+    class: 'mutation',
+    description:
+      'Issue the IFR clearance for the filed flight plan when the pilot on the ground requests it ("request IFR clearance", "ready to copy"). The engine builds the whole clearance (limit, route, altitude, departure frequency, squawk) from the flight plan and navdata. Also use it when the pilot asks you to say the clearance again.',
+    args: NoArgs,
+    run: (_a, ctx) => {
+      const e = engine(ctx);
+      return e ? outcome(ctx, e.issueIfrClearance()) : unavailable(ctx);
+    },
+  }),
+  spec({
+    name: 'assign_altitude',
+    class: 'mutation',
+    description:
+      'Assign a new altitude (climb, descend or maintain) when the pilot requests one or ATC needs to change it. The engine checks it and returns the words to say.',
+    args: z
+      .object({
+        altitude_ft: z.number().int().min(0).max(60000).describe('Altitude in feet MSL, e.g. 5000'),
+      })
+      .strict(),
+    run: (a, ctx) => {
+      const e = engine(ctx);
+      return e ? outcome(ctx, e.assignAltitude(a.altitude_ft)) : unavailable(ctx);
+    },
+  }),
+  spec({
+    name: 'clear_direct',
+    class: 'mutation',
+    description:
+      'Clear the aircraft direct to a waypoint ahead on its cleared route, e.g. when the pilot requests direct. The engine checks it and returns the words to say.',
+    args: z
+      .object({
+        fix: z
+          .string()
+          .trim()
+          .regex(/^[A-Za-z0-9]{2,7}$/, 'fix: 2-7 letters or digits')
+          .describe('Waypoint identifier, e.g. as spelled in get_flight_plan'),
+      })
+      .strict(),
+    run: (a, ctx) => {
+      const e = engine(ctx);
+      return e ? outcome(ctx, e.clearDirect(a.fix)) : unavailable(ctx);
+    },
+  }),
+  spec({
+    name: 'record_pilot_readback',
+    class: 'mutation',
+    description:
+      'Call after EVERY pilot readback of a clearance or instruction. Fill only the values the pilot actually said (null for anything not said). The engine compares them with what was issued and returns what to say (a correction, "readback correct", or nothing).',
+    args: z
+      .object({
+        altitude_ft: z
+          .number()
+          .int()
+          .min(0)
+          .max(60000)
+          .nullable()
+          .describe('Altitude the pilot read back, feet'),
+        squawk: z
+          .string()
+          .regex(/^[0-9]{4}$/, 'squawk: 4 digits')
+          .nullable()
+          .describe('Squawk code the pilot read back, 4 digits'),
+        frequency_mhz: z
+          .number()
+          .min(118)
+          .max(137)
+          .nullable()
+          .describe('Frequency the pilot read back, MHz'),
+        fix: z
+          .string()
+          .regex(/^[A-Za-z0-9]{2,7}$/)
+          .nullable()
+          .describe('Waypoint the pilot read back'),
+        transcript: z.string().max(300).nullable().describe('What the pilot said, briefly'),
+      })
+      .strict(),
+    run: (a, ctx) => {
+      const e = engine(ctx);
+      if (!e) return unavailable(ctx);
+      const r = e.recordReadback(
+        {
+          altitudeFt: a.altitude_ft,
+          squawk: a.squawk,
+          frequencyKhz: a.frequency_mhz === null ? null : Math.round(a.frequency_mhz * 1000),
+          fix: a.fix,
+        },
+        a.transcript,
+      );
+      if (!r)
+        return {
+          ok: true,
+          data: {
+            result: 'nothing_pending',
+            say: null,
+            instruction: 'No clearance is waiting for a readback. Answer normally.',
+          },
+          meta: meta(ctx),
+        };
+      return {
+        ok: true,
+        data: {
+          result: r.result.kind,
+          ...(r.result.kind === 'incorrect'
+            ? { wrong: r.result.wrong, missing: r.result.missing }
+            : {}),
+          say: r.say,
+          instruction: r.say === null ? 'Readback is correct; no reply is needed.' : SPEAK,
+        },
+        meta: meta(ctx),
+      };
+    },
+  }),
+];

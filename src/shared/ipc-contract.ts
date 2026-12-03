@@ -10,6 +10,7 @@ import type { AiConnState, TranscriptEntry } from '../core/ai/provider';
 import type { BudgetStatus, SpendTotals } from '../core/ai/budget';
 import type { UsageRecord, UsageTokens } from '../core/ai/usage';
 import type { ToolCallRecord } from '../core/ai/tools/record';
+import type { AtcView } from '../core/atc/view';
 
 export type { AiSettings, AiConnState, TranscriptEntry, BudgetStatus, UsageRecord, ToolCallRecord };
 
@@ -134,6 +135,7 @@ export interface AiStatus {
   keyed: boolean;
   lastError: string | null;
   key: SecretStatus;
+  atc: AtcView;
 }
 
 export interface UsageSummary {
@@ -193,6 +195,8 @@ export interface RendererApi {
   setApiKey(key: string): Promise<SecretStatus | { error: string }>;
   clearApiKey(): Promise<SecretStatus>;
   aiConnect(): Promise<AiStatus>;
+  /** Clears all ATC clearances and assignments (new flight / testing). */
+  atcReset(): Promise<AiStatus>;
   aiDisconnect(): Promise<AiStatus>;
   aiSendText(text: string): Promise<string>;
   getTranscript(): Promise<TranscriptEntry[]>;
@@ -247,6 +251,7 @@ export const IPC = {
   aiKeySet: 'ai:key:set',
   aiKeyClear: 'ai:key:clear',
   aiConnect: 'ai:connect',
+  atcReset: 'atc:reset',
   aiDisconnect: 'ai:disconnect',
   aiSendText: 'ai:send-text',
   aiTranscript: 'ai:transcript',

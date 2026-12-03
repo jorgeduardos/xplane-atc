@@ -207,6 +207,63 @@
       {/if}
     </section>
 
+    {#if s}
+      {@const a = s.atc.active}
+      <section class={card}>
+        <div class="{head} flex">
+          ATC clearances
+          <button
+            class="ml-auto normal-case tracking-normal text-dim hover:text-ink"
+            title="Clear all clearances and assignments (new flight)"
+            onclick={() => window.atc.atcReset()}
+          >
+            reset
+          </button>
+        </div>
+        {#if !a.clearedTo}
+          <p class="text-xs text-dim">
+            No IFR clearance yet. On the ground, call delivery or ground and request your IFR
+            clearance.
+          </p>
+        {:else}
+          <dl class="num grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+            <dt class="text-dim">cleared to</dt>
+            <dd>{a.clearedTo}</dd>
+            <dt class="text-dim">altitude</dt>
+            <dd>{a.altitudeFt === null ? '—' : `${a.altitudeFt} ft`}</dd>
+            <dt class="text-dim">squawk</dt>
+            <dd>{a.squawk ?? '—'}</dd>
+            {#if a.departureFreqKhz !== null}
+              <dt class="text-dim">departure</dt>
+              <dd>{(a.departureFreqKhz / 1000).toFixed(3)}</dd>
+            {/if}
+            {#if a.directTo}
+              <dt class="text-dim">direct</dt>
+              <dd>{a.directTo}</dd>
+            {/if}
+          </dl>
+          <ul class="mt-2 space-y-1 text-[11px]">
+            {#each s.atc.clearances.slice().reverse().slice(0, 4) as c (c.id)}
+              <li class="text-dim">
+                <span
+                  class={c.status === 'read_back_ok'
+                    ? 'text-ok'
+                    : c.status === 'read_back_incorrect'
+                      ? 'text-warn'
+                      : c.status === 'superseded'
+                        ? 'text-dim/60'
+                        : 'text-ink'}
+                >
+                  {c.kind.replace('_', ' ')} · {c.status.replace(/_/g, ' ')}
+                </span>
+                · {c.issuedBy}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
+
     {#if st?.provider === 'openai'}
       <section class={card}>
         <div class={head}>OpenAI API key</div>

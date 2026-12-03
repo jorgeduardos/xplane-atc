@@ -15,6 +15,7 @@ export interface ControllerTask {
   facilityName: string;
   say: string;
   expiresAtMs: number;
+  expectReadback?: boolean;
 }
 
 export interface PlaybackState {
@@ -92,6 +93,7 @@ export class AiSession {
   sendText(text: string): EndResult {
     const ctx = this.turnContext();
     const r = this.provider.sendPilotText(text, ctx);
+    if (r === 'sent') this.ctx.atc?.()?.notePilotTransmission();
     this.turn.emit({ result: r, facility: ctx.facility });
     return r;
   }
@@ -105,6 +107,8 @@ export class AiSession {
     const now = this.ctx.nowMs();
     if (this.ptt.check(now) === 'up') this.keyUp();
     this.watchRadar(now);
+    for (const d of this.ctx.atc?.()?.tick() ?? [])
+      if (!this.tasks.some((t) => t.reason === d.reason)) this.enqueue(d);
     this.tasks = this.tasks.filter((t) => t.expiresAtMs > now);
     const next = this.tasks[0];
     if (!next || !this.channelClear(now)) return;
@@ -113,11 +117,11 @@ export class AiSession {
     if (!owner || owner.facilityKey !== next.facilityKey) return;
     this.tasks.shift();
     const ctx: TurnContext = {
-      items: [this.radar(), freqTag(khz, owner)],
+      items: this.items(khz, owner),
       facility: owner.name,
       respond: true,
     };
-    const text = `[CONTROLLER TASK] facility=${next.facilityName}; reason=${next.reason}; say: "${next.say}"; expect_readback=false`;
+    const text = `[CONTROLLER TASK] facility=${next.facilityName}; reason=${next.reason}; say: "${next.say}"; expect_readback=${next.expectReadback ? 'true' : 'false'}`;
     const r = this.provider.requestControllerTransmission(text, ctx);
     this.turn.emit({ result: r, facility: owner.name });
   }
@@ -135,7 +139,10 @@ export class AiSession {
     const ctx = this.turnContext();
     const r = this.provider.endPilotTransmission(ctx);
     // Remember who the pilot is working, for proactive calls on that frequency.
-    if (r === 'sent' && ctx.facility) this.lastFacility = this.ownerNow();
+    if (r === 'sent' && ctx.facility) {
+      this.lastFacility = this.ownerNow();
+      this.ctx.atc?.()?.notePilotTransmission();
+    }
     this.turn.emit({ result: r, facility: ctx.facility });
   }
 
@@ -156,10 +163,15 @@ export class AiSession {
   private turnContext(): TurnContext {
     const { khz, owner } = frequencyOwner(this.ctx.nav(), this.ctx.telemetry());
     return {
-      items: [this.radar(), freqTag(khz, owner)],
+      items: this.items(khz, owner),
       facility: owner?.name ?? null,
       respond: owner !== null,
     };
+  }
+
+  private items(khz: number | null, owner: FrequencyOwner | null): string[] {
+    const atc = this.ctx.atc?.();
+    return [this.radar(), freqTag(khz, owner), ...(atc ? [atc.stateTag()] : [])];
   }
 
   private channelClear(now: number): boolean {

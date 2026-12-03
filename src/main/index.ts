@@ -176,6 +176,7 @@ function registerAiIpc(): void {
     return r;
   });
   handle(IPC.aiConnect, () => ai.connect());
+  handle(IPC.atcReset, () => ai.resetAtc());
   handle(IPC.aiDisconnect, () => ai.disconnect());
   handle(IPC.aiSendText, (_e, text) => {
     const r = AiTextSchema.safeParse(text);

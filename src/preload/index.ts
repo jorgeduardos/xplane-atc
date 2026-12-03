@@ -43,6 +43,7 @@ const api: RendererApi = {
   setApiKey: (key) => ipcRenderer.invoke(IPC.aiKeySet, key),
   clearApiKey: () => ipcRenderer.invoke(IPC.aiKeyClear),
   aiConnect: () => ipcRenderer.invoke(IPC.aiConnect),
+  atcReset: () => ipcRenderer.invoke(IPC.atcReset),
   aiDisconnect: () => ipcRenderer.invoke(IPC.aiDisconnect),
   aiSendText: (text) => ipcRenderer.invoke(IPC.aiSendText, text),
   getTranscript: () => ipcRenderer.invoke(IPC.aiTranscript),

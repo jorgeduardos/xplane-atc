@@ -65,7 +65,7 @@ class FakeProvider implements AiProvider {
   }
 }
 
-function setup() {
+function setup(atc?: object) {
   let now = 1_000_000;
   let tel: NormalizedTelemetry | null = null;
   const fresh = (com1 = 125000): NormalizedTelemetry => {
@@ -93,6 +93,7 @@ function setup() {
     flight: () => ({ phase: 'cruise', snapshot: null }),
     plan: () => null,
     nav: () => repo,
+    ...(atc ? { atc: () => atc as never } : {}),
   };
   const p = new FakeProvider();
   let id = 0;
@@ -223,5 +224,39 @@ describe('AiSession', () => {
     const ctx = (tasks[0]![1] as { ctx: TurnContext }).ctx;
     expect(ctx.items[0]).toContain('Radar data stale');
     expect(ctx.items[0]).not.toMatch(/ft indicated/);
+  });
+
+  it('ATC engine: [ATC STATE] on every turn, pilot transmissions noted, engine tasks scheduled', () => {
+    const facilityKey = repo.facilitiesByFrequency(125000, { lat: -30, lon: -20 })[0]!.facility.id;
+    let noted = 0;
+    let drafts = [
+      {
+        reason: 'altitude.deviation',
+        facilityKey,
+        facilityName: 'SYNTH APP',
+        say: 'N, check altitude.',
+        expiresAtMs: Infinity,
+        expectReadback: true,
+      },
+    ];
+    const k = setup({
+      stateTag: () => '[ATC STATE] test',
+      notePilotTransmission: () => noted++,
+      tick: () => {
+        const d = drafts;
+        drafts = [];
+        return d;
+      },
+    });
+    k.setTel(k.fresh());
+    k.s.setPtt('app', true);
+    k.advance(1000);
+    k.s.setPtt('app', false);
+    expect(noted).toBe(1);
+    expect((k.p.calls.at(-1)![1] as TurnContext).items[2]).toBe('[ATC STATE] test');
+    k.advance(POST_PTT_QUIET_MS);
+    k.s.tick();
+    const task = k.p.calls.filter((c) => c[0] === 'task');
+    expect((task[0]![1] as { text: string }).text).toContain('expect_readback=true');
   });
 });

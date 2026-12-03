@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import WebSocket from 'ws';
 import { BudgetGuard, type BudgetStatus } from '../core/ai/budget';
-import { agedTelemetry } from '../core/ai/context';
+import { agedTelemetry, frequencyOwner } from '../core/ai/context';
+import { AtcEngine } from '../core/atc/AtcEngine';
+import { ATC_TOOLS } from '../core/ai/tools/atc';
 import { spendTotals } from '../core/ai/ledger';
 import { MockAiProvider } from '../core/ai/MockAiProvider';
 import { OpenAIRealtimeProvider } from '../core/ai/OpenAIRealtimeProvider';
@@ -72,6 +74,9 @@ export class AiService {
   private tickTimer: NodeJS.Timeout | null = null;
   private lastError: string | null = null;
   private offs: (() => void)[] = [];
+  /** Outlives AI reconnects: clearances belong to the flight, not the socket. */
+  private readonly atc: AtcEngine;
+  private atcSig = '';
 
   constructor(
     private readonly deps: {
@@ -100,6 +105,28 @@ export class AiService {
         this.session?.setPtt('xplane', c.active);
     });
     deps.telemetry.telemetry.on(() => this.session?.tick());
+    const ctx = this.toolContext();
+    this.atc = new AtcEngine({
+      ...ctx,
+      owner: () => {
+        const o = frequencyOwner(ctx.nav(), ctx.telemetry()).owner;
+        return o ? { facilityKey: o.facilityKey, name: o.name } : null;
+      },
+    });
+    deps.flightPlans.changed.on(() => this.resetAtc());
+  }
+
+  resetAtc(): AiStatus {
+    this.atc.reset();
+    this.devLog.emit('ATC clearances reset');
+    this.publish();
+    return this.statusView();
+  }
+
+  /** Publish when clearances change (tool calls happen inside provider turns). */
+  private publishIfAtcChanged(): void {
+    const sig = JSON.stringify(this.atc.view());
+    if (sig !== this.atcSig) this.publish();
   }
 
   // ---- settings, pricing, budget -------------------------------------------
@@ -217,6 +244,7 @@ export class AiService {
       keyed: this.session?.keyed() ?? false,
       lastError: this.lastError,
       key: this.deps.secrets.status(),
+      atc: this.atc.view(),
     };
   }
 
@@ -257,12 +285,13 @@ export class AiService {
       flight: () => d.flightState.aiView(),
       plan: () => d.flightPlans.get().plan,
       nav: () => d.navdata.repository(),
+      atc: () => this.atc,
     };
   }
 
   private build(s: AiSettings): AiProvider | string {
     const ctx = this.toolContext();
-    this.router = new ToolRouter(READ_TOOLS, ctx);
+    this.router = new ToolRouter([...READ_TOOLS, ...ATC_TOOLS], ctx, new Set(['read', 'mutation']));
     if (s.provider === 'mock') return new MockAiProvider(this.router, Date.now, randomUUID);
     if (s.provider !== 'openai') return 'AI is turned off in settings.';
     if (!this.deps.secrets.status().configured) return 'No OpenAI API key is saved.';
@@ -317,6 +346,7 @@ export class AiService {
     );
     this.tickTimer = setInterval(() => {
       this.session?.tick();
+      this.publishIfAtcChanged();
       if (
         this.conn.kind === 'ready' &&
         Date.now() - this.conn.openedAtMs > ROTATE_AFTER_MS &&
@@ -368,6 +398,8 @@ export class AiService {
   }
 
   private publish(): void {
-    this.status.emit(this.statusView());
+    const v = this.statusView();
+    this.atcSig = JSON.stringify(v.atc);
+    this.status.emit(v);
   }
 }

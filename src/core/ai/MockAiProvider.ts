@@ -85,7 +85,8 @@ export class MockAiProvider implements AiProvider {
     if (!clean) return 'too_short';
     this.emit('pilot', clean, ctx.facility);
     if (!ctx.respond) return 'note_only';
-    this.emit('atc', this.answer(clean), ctx.facility);
+    const reply = this.answer(clean);
+    if (reply) this.emit('atc', reply, ctx.facility); // empty: correct readback, no reply needed
     return 'sent';
   }
 
@@ -118,9 +119,21 @@ export class MockAiProvider implements AiProvider {
     return cs ? spokenCallsign(cs) : 'Aircraft calling';
   }
 
+  /** Speak a clearance tool result: its exact `say`, or "unable". */
+  private spoken(r: { ok: boolean; data?: any }, cs: string): string {
+    return r.ok && typeof r.data?.say === 'string' ? r.data.say : `${cs}, unable.`;
+  }
+
   private answer(text: string): string {
     const cs = this.callsign();
     const t = text.toUpperCase();
+    if (/\bCLEARANCE\b|READY TO COPY|\bIFR TO\b/.test(t))
+      return this.spoken(this.tool('issue_ifr_clearance'), cs);
+    const direct = /\bREQUEST(?:ING)? DIRECT\s+([A-Z0-9]{2,7})\b/.exec(t);
+    if (direct?.[1]) return this.spoken(this.tool('clear_direct', { fix: direct[1] }), cs);
+    const alt = /\bREQUEST(?:ING)?\b.*?\b(\d{4,5})\b/.exec(t);
+    if (alt?.[1])
+      return this.spoken(this.tool('assign_altitude', { altitude_ft: Number(alt[1]) }), cs);
     if (/\bALTITUDE\b/.test(t)) {
       const s = this.tool('get_aircraft_state');
       if (!s.ok) return `${cs}, radar contact lost.`;
@@ -138,6 +151,26 @@ export class MockAiProvider implements AiProvider {
         w.data.bearing_mag_deg === null ? '' : `, bearing ${spokenHeading(w.data.bearing_mag_deg)}`;
       return `${cs}, ${w.data.ident} ${spokenMiles(w.data.distance_nm)}${brg}.`;
     }
+    const rb = this.readback(t);
+    if (rb) {
+      const r = this.tool('record_pilot_readback', { ...rb, transcript: text.slice(0, 300) });
+      if (r.ok && r.data.result !== 'nothing_pending') return r.data.say ?? '';
+    }
     return `${cs}, say again.`;
+  }
+
+  /** Typed readback: digits only ("maintain 3000, 119.7, squawk 4521"). */
+  private readback(t: string): Record<string, unknown> | null {
+    const altitude = /\bMAINTAIN\s+(\d{3,5})\b/.exec(t)?.[1];
+    const squawk = /\bSQUAWK\s+(\d{4})\b/.exec(t)?.[1];
+    const freq = /\b(1[1-3]\d\.\d{1,3})\b/.exec(t)?.[1];
+    const fix = /\bDIRECT\s+([A-Z0-9]{2,7})\b/.exec(t)?.[1];
+    if (!altitude && !squawk && !freq && !fix) return null;
+    return {
+      altitude_ft: altitude ? Number(altitude) : null,
+      squawk: squawk ?? null,
+      frequency_mhz: freq ? Number(freq) : null,
+      fix: fix ?? null,
+    };
   }
 }
