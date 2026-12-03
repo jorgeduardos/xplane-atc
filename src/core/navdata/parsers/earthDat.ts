@@ -1,4 +1,4 @@
-import type { AirwaySegment, Fix, Navaid, NavaidType } from '../types';
+import type { AirportNavMeta, AirwaySegment, Fix, Navaid, NavaidType } from '../types';
 import { fields, num } from './common';
 
 // earth_fix.dat (1200): lat lon ident terminal|ENRT region type [spoken name]
@@ -95,4 +95,29 @@ export function parseAwyLine(line: string): AirwaySegment[] {
     baseFl: b,
     topFl: t,
   }));
+}
+
+// earth_aptmeta.dat (1210): ident region lat lon elev_ft <C|P> longest_rwy_ft <0|I> trans_alt trans_level
+// Only fields with documented meaning are imported (columns 6 and 8 are skipped).
+export function parseAptMetaLine(line: string): (AirportNavMeta & { ident: string }) | null {
+  const f = fields(line);
+  if (f.length < 10) return null;
+  const ident = f[0];
+  const region = f[1];
+  const lat = num(f[2]);
+  const lon = num(f[3]);
+  const elev = num(f[4]);
+  if (!ident || !region || lat === null || lon === null || elev === null) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  const ta = num(f[8]);
+  const tl = /^FL(\d+)$/.exec(f[9] ?? '');
+  return {
+    ident,
+    region,
+    lat,
+    lon,
+    elevationFt: elev,
+    transitionAltFt: ta !== null && ta > 0 ? ta : null,
+    transitionLevelFl: tl ? Number(tl[1]) : null,
+  };
 }

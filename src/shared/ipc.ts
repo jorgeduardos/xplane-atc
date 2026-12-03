@@ -22,6 +22,7 @@ export const SimSettingsSchema = z.object({
   replayPath: z.string().max(4096).nullable(),
   replaySpeed: z.number().min(0.25).max(16),
   mockSpeed: z.number().min(0.25).max(16),
+  xplaneRoot: z.string().min(1).max(4096).nullable(),
 }) satisfies z.ZodType<SimSettings>;
 
 export const DEFAULT_SIM_SETTINGS: SimSettings = {
@@ -32,6 +33,14 @@ export const DEFAULT_SIM_SETTINGS: SimSettings = {
   replayPath: null,
   replaySpeed: 1,
   mockSpeed: 1,
+  xplaneRoot: null,
 };
+
+/** Airport identifier typed by the user: X-Plane idents are 3–7 alphanumerics. */
+export const AirportIdentSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9]{2,7}$/);
 
 export * from './ipc-contract';

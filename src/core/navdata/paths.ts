@@ -12,6 +12,7 @@ export interface NavDataPaths {
   navDat: string;
   awyDat: string;
   cifpDir: string;
+  aptMeta: string | null;
   atcDat: string | null;
   airspace: string | null;
   usingCustomData: boolean;
@@ -42,6 +43,7 @@ export function resolveNavDataPaths(root: string): NavDataPaths {
     customAptDats: customSceneryAptDats(root),
     fixDat,
     navDat: pick('earth_nav.dat'),
+    aptMeta: existsSync(pick('earth_aptmeta.dat')) ? pick('earth_aptmeta.dat') : null,
     awyDat: pick('earth_awy.dat'),
     cifpDir: existsSync(join(custom, 'CIFP')) ? join(custom, 'CIFP') : join(def, 'CIFP'),
     atcDat: existsSync(atc) ? atc : null,

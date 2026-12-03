@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 
-export const NAVDATA_SCHEMA_VERSION = 1;
+export const NAVDATA_SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS airports (
 CREATE INDEX IF NOT EXISTS airports_icao_code ON airports(icao_code);
 CREATE INDEX IF NOT EXISTS airports_faa_code ON airports(faa_code);
 CREATE VIRTUAL TABLE IF NOT EXISTS airports_rt USING rtree(id, min_lat, max_lat, min_lon, max_lon);
+CREATE TABLE IF NOT EXISTS aptmeta (
+  ident TEXT PRIMARY KEY, region TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, elevation_ft REAL NOT NULL,
+  transition_alt_ft REAL, transition_level_fl INTEGER
+);
 CREATE TABLE IF NOT EXISTS runways (
   airport TEXT NOT NULL, width_m REAL, surface INTEGER, length_m REAL,
   e1_ident TEXT, e1_lat REAL, e1_lon REAL, e1_disp_m REAL, e1_hdg REAL,

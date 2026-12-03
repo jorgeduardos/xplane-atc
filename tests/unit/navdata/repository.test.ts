@@ -33,6 +33,7 @@ describe('NavDataRepository (synthetic)', () => {
     expect(ds['navaids']).toMatchObject({ rows: 4, rejected: 0 });
     expect(ds['fixes']).toMatchObject({ rows: 3, rejected: 1 });
     expect(ds['airways']?.rows).toBe(2);
+    expect(ds['aptmeta']).toMatchObject({ rows: 2, rejected: 1, cycle: '9999' });
   });
 
   it('skips unchanged datasets on re-import', async () => {
@@ -45,6 +46,20 @@ describe('NavDataRepository (synthetic)', () => {
     expect(a.runways[0]!.ends[0].ident).toBe('09');
     expect(a.frequencies.find((f) => f.kind === 'tower')?.khz).toBe(118000);
     expect(repo.airport('NOPE')).toBeNull();
+    // apt.dat (scenery) and aptmeta (ARINC) are both kept, never merged.
+    expect(a.elevationFt).toBe(100);
+    expect(a.navMeta).toEqual({
+      region: 'ZZ',
+      lat: -30,
+      lon: -20,
+      elevationFt: 105,
+      transitionAltFt: 9000,
+      transitionLevelFl: 100,
+    });
+    expect(repo.airport('ZZBB')!.navMeta).toMatchObject({
+      transitionAltFt: null,
+      transitionLevelFl: null,
+    });
   });
 
   it('nearest airports', () => {

@@ -18,6 +18,11 @@ const api: RendererApi = {
   onTelemetry: (cb) => subscribe(IPC.telemetry, cb),
   onStatus: (cb) => subscribe(IPC.status, cb),
   onRawFrame: (cb) => subscribe(IPC.rawFrame, cb),
+  getNavDataStatus: () => ipcRenderer.invoke(IPC.navdataStatus),
+  chooseXPlaneRoot: () => ipcRenderer.invoke(IPC.navdataChooseRoot),
+  reimportNavData: () => ipcRenderer.invoke(IPC.navdataReimport),
+  lookupAirport: (ident) => ipcRenderer.invoke(IPC.navdataAirport, ident),
+  onNavDataStatus: (cb) => subscribe(IPC.navdataPush, cb),
 };
 
 contextBridge.exposeInMainWorld('atc', api);

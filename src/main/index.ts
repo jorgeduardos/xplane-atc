@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { IPC, type RawFrameView, type SimSettings } from '../shared/ipc';
+import { AirportIdentSchema, IPC, type RawFrameView, type SimSettings } from '../shared/ipc';
 import { TelemetryService } from '../core/telemetry/TelemetryService';
 import { XPlaneWebAdapter } from '../core/sim/xplane/XPlaneWebAdapter';
 import { MockSimAdapter, MockScenarioSchema } from '../core/sim/mock/MockSimAdapter';
@@ -9,6 +9,7 @@ import { ReplayAdapter } from '../core/sim/replay/ReplayAdapter';
 import { readRecording } from '../core/telemetry/recording';
 import type { SimAdapter } from '../core/sim/SimAdapter';
 import { SettingsStore } from './settings';
+import { NavDataManager, checkXPlaneRoot, detectXPlaneRoot } from './navdata';
 import defaultMockScenario from '../../fixtures/scenarios/mock-kdwh-17r-departure.json';
 
 const isDev = !app.isPackaged && process.env['ELECTRON_RENDERER_URL'] !== undefined;
@@ -17,6 +18,7 @@ let win: BrowserWindow | null = null;
 const settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'));
 const recordingsDir = join(app.getPath('userData'), 'recordings');
 const telemetry = new TelemetryService({ appVersion: app.getVersion() });
+const navdata = new NavDataManager(join(app.getPath('userData'), 'navdata.sqlite'));
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -140,9 +142,50 @@ function registerIpc(): void {
     mkdirSync(recordingsDir, { recursive: true });
     await shell.openPath(recordingsDir);
   });
+  handle(IPC.navdataStatus, () => navdata.status());
+  handle(IPC.navdataChooseRoot, async () => {
+    if (!win) return navdata.status();
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Select your X-Plane 12 folder',
+      properties: ['openDirectory'],
+    });
+    const root = r.canceled ? null : (r.filePaths[0] ?? null);
+    if (!root) return navdata.status();
+    const invalid = checkXPlaneRoot(root);
+    if (invalid) {
+      await dialog.showMessageBox(win, {
+        type: 'error',
+        message: 'Not an X-Plane 12 folder',
+        detail: invalid,
+      });
+      return navdata.status();
+    }
+    settings.update({ xplaneRoot: root });
+    void navdata.load(root);
+    return navdata.status();
+  });
+  handle(IPC.navdataReimport, () => {
+    void navdata.load(settings.get().xplaneRoot, true);
+    return navdata.status();
+  });
+  handle(IPC.navdataAirport, (_e, ident) => {
+    const parsed = AirportIdentSchema.safeParse(ident);
+    return parsed.success ? navdata.airportInfo(parsed.data) : null;
+  });
+}
+
+/** Use the saved X-Plane folder, else auto-detect (and remember) one. */
+async function loadNavData(): Promise<void> {
+  let root = settings.get().xplaneRoot;
+  if (!root) {
+    root = detectXPlaneRoot();
+    if (root) settings.update({ xplaneRoot: root });
+  }
+  await navdata.load(root);
 }
 
 function wirePushes(): void {
+  navdata.changed.on((s) => win?.webContents.send(IPC.navdataPush, s));
   telemetry.telemetry.on((t) => win?.webContents.send(IPC.telemetry, t));
   telemetry.status.on((s) => win?.webContents.send(IPC.status, s));
   let lastRaw = 0;
@@ -162,6 +205,7 @@ app.whenReady().then(async () => {
   wirePushes();
   createWindow();
   await applySettings(settings.get());
+  void loadNavData();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -173,4 +217,5 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   void telemetry.shutdown();
+  void navdata.shutdown();
 });

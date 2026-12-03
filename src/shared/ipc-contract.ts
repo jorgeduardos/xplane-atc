@@ -12,6 +12,8 @@ export interface SimSettings {
   replayPath: string | null;
   replaySpeed: number;
   mockSpeed: number;
+  /** X-Plane 12 install folder (navdata source). null = auto-detect. */
+  xplaneRoot: string | null;
 }
 
 export type SimStateView =
@@ -42,6 +44,47 @@ export interface RawFrameView {
   values: Record<string, number | number[] | string>;
 }
 
+export type NavDataState = 'no-root' | 'importing' | 'ready' | 'error';
+
+export interface NavDataStatus {
+  state: NavDataState;
+  root: string | null;
+  /** AIRAC cycle of fixes/navaids (what the in-sim GPS uses). */
+  cycle: string | null;
+  usingCustomData: boolean;
+  progress: { dataset: string; rows: number | null } | null;
+  datasets: {
+    dataset: string;
+    rows: number;
+    rejected: number;
+    cycle: string | null;
+    importedAt: number;
+  }[];
+  error: string | null;
+}
+
+export interface AirportInfoView {
+  icao: string;
+  name: string;
+  /** apt.dat (scenery) elevation. */
+  elevationFt: number;
+  /** earth_aptmeta.dat (ARINC, same source as the GPS); null if absent. */
+  navElevationFt: number | null;
+  lat: number;
+  lon: number;
+  transitionAltFt: number | null;
+  transitionLevelFl: number | null;
+  source: string;
+  cycle: string | null;
+  runways: {
+    ends: { ident: string; headingTrueDeg: number; displacedThresholdFt: number }[];
+    lengthFt: number;
+    widthFt: number;
+  }[];
+  frequencies: { kind: string; khz: number; name: string }[];
+  approaches: { ident: string; name: string }[];
+}
+
 export interface RendererApi {
   getSettings(): Promise<SimSettings>;
   updateSettings(patch: Partial<SimSettings>): Promise<SimSettings>;
@@ -52,6 +95,11 @@ export interface RendererApi {
   onTelemetry(cb: (t: NormalizedTelemetry) => void): () => void;
   onStatus(cb: (s: SimStatus) => void): () => void;
   onRawFrame(cb: (f: RawFrameView) => void): () => void;
+  getNavDataStatus(): Promise<NavDataStatus>;
+  chooseXPlaneRoot(): Promise<NavDataStatus>;
+  reimportNavData(): Promise<NavDataStatus>;
+  lookupAirport(ident: string): Promise<AirportInfoView | null>;
+  onNavDataStatus(cb: (s: NavDataStatus) => void): () => void;
 }
 
 export const IPC = {
@@ -64,4 +112,9 @@ export const IPC = {
   telemetry: 'push:telemetry',
   status: 'push:status',
   rawFrame: 'push:raw-frame',
+  navdataStatus: 'navdata:status',
+  navdataChooseRoot: 'navdata:choose-root',
+  navdataReimport: 'navdata:reimport',
+  navdataAirport: 'navdata:airport',
+  navdataPush: 'push:navdata',
 } as const;

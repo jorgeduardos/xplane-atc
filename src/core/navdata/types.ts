@@ -7,6 +7,7 @@ export type NavSource =
   | 'xp:earth_fix.dat'
   | 'xp:earth_nav.dat'
   | 'xp:earth_awy.dat'
+  | 'xp:earth_aptmeta.dat'
   | 'xp:atc.dat'
   | 'xp:airspace.txt'
   | 'xp:cifp';
@@ -24,6 +25,20 @@ export interface Airport {
   transitionAltFt: number | null;
   type: 'land' | 'sea' | 'heliport';
   source: NavSource;
+}
+
+/**
+ * ARINC airport metadata (earth_aptmeta.dat, same source/cycle as the GPS data).
+ * Can differ from apt.dat (scenery). Prefer it for ATC: it matches the charts.
+ */
+export interface AirportNavMeta {
+  region: string;
+  lat: number;
+  lon: number;
+  elevationFt: number;
+  /** null when the file says -1 (not published). */
+  transitionAltFt: number | null;
+  transitionLevelFl: number | null;
 }
 
 export interface RunwayEnd {

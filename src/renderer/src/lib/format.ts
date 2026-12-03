@@ -52,3 +52,23 @@ export function zulu(sec: number | null | undefined): string {
   const ss = (s % 60).toString().padStart(2, '0');
   return `${hh}:${mm}:${ss}Z`;
 }
+
+/** 118400 → "118.400"; NDB-range kHz shown as kHz. */
+export function formatFreqKhz(khz: number): string {
+  return khz >= 100_000 ? (khz / 1000).toFixed(3) : `${khz} kHz`;
+}
+
+/**
+ * Approximate age of an AIRAC cycle ("2406") in 28-day cycles relative to `now`.
+ * Display-only heuristic (cycle boundaries are not exactly year/28), never used for data.
+ */
+export function airacAgeCycles(cycle: string, now: Date = new Date()): number | null {
+  const m = /^(\d{2})(\d{2})$/.exec(cycle);
+  if (!m) return null;
+  const yy = Number(m[1]);
+  const nn = Number(m[2]);
+  const start = Date.UTC(now.getUTCFullYear(), 0, 1);
+  const doy = Math.floor((now.getTime() - start) / 86_400_000);
+  const currentNn = Math.min(13, Math.floor(doy / 28) + 1);
+  return ((now.getUTCFullYear() % 100) - yy) * 13 + (currentNn - nn);
+}

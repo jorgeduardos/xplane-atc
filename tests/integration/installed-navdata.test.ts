@@ -64,6 +64,13 @@ describe.skipIf(!enabled)('installed X-Plane navdata: test scenario (ATC_ENGINE 
     expect(khz('departure')).toContain(119700);
   });
 
+  it('KGLS elevation: apt.dat (scenery) vs earth_aptmeta (ARINC) kept separately', () => {
+    const a = repo.airport('KGLS')!;
+    expect(a.elevationFt).toBe(0); // apt.dat header row
+    expect(a.navMeta?.elevationFt).toBe(6); // earth_aptmeta.dat, matches ATC_ENGINE §7
+    expect(a.navMeta?.transitionAltFt).toBe(18000);
+  });
+
   it('FOMAH resolves near KGLS', () => {
     const kgls = repo.airport('KGLS')!;
     const [w] = repo.resolveWaypoint('FOMAH', kgls);

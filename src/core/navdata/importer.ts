@@ -7,7 +7,7 @@ import type { NavDataPaths } from './paths';
 import { AptDatParser, type AptRecord } from './parsers/aptDat';
 import { AtcDatParser } from './parsers/atcDat';
 import { parseHeader } from './parsers/common';
-import { parseAwyLine, parseFixLine, parseNavLine } from './parsers/earthDat';
+import { parseAptMetaLine, parseAwyLine, parseFixLine, parseNavLine } from './parsers/earthDat';
 import { OpenAirParser } from './parsers/openAir';
 
 export interface ImportProgress {
@@ -90,6 +90,7 @@ export async function importNavData(
   results.push(await importFixes(db, paths, onProgress, force));
   results.push(await importNavaids(db, paths, onProgress, force));
   results.push(await importAirways(db, paths, onProgress, force));
+  if (paths.aptMeta) results.push(await importAptMeta(db, paths.aptMeta, onProgress, force));
   if (paths.atcDat) results.push(await importAtc(db, paths.atcDat, onProgress, force));
   if (paths.airspace) results.push(await importAirspace(db, paths.airspace, onProgress, force));
   return results;
@@ -360,6 +361,38 @@ function importAirways(
           a.level,
           a.baseFl,
           a.topFl,
+        );
+    },
+  );
+}
+
+function importAptMeta(
+  db: DatabaseSync,
+  path: string,
+  p: Progress,
+  force: boolean,
+): Promise<ImportResult> {
+  const ins = db.prepare(
+    'INSERT OR REPLACE INTO aptmeta(ident,region,lat,lon,elevation_ft,transition_alt_ft,transition_level_fl) VALUES (?,?,?,?,?,?,?)',
+  );
+  return importSimple(
+    db,
+    'aptmeta',
+    path,
+    p,
+    force,
+    'DELETE FROM aptmeta;',
+    parseAptMetaLine,
+    (rows) => {
+      for (const m of rows)
+        ins.run(
+          m.ident,
+          m.region,
+          m.lat,
+          m.lon,
+          m.elevationFt,
+          m.transitionAltFt,
+          m.transitionLevelFl,
         );
     },
   );

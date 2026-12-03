@@ -5,15 +5,17 @@
   import TelemetryPanel from './lib/components/TelemetryPanel.svelte';
   import SourcePanel from './lib/components/SourcePanel.svelte';
   import DevPanel from './lib/components/DevPanel.svelte';
+  import NavDataPanel from './lib/components/NavDataPanel.svelte';
+  import AirportPanel from './lib/components/AirportPanel.svelte';
 
-  let tab = $state<'dashboard' | 'developer'>('dashboard');
+  let tab = $state<'dashboard' | 'airport' | 'developer'>('dashboard');
   onMount(() => app.init());
 </script>
 
 <div class="flex h-full flex-col">
   <StatusBar />
   <nav class="flex gap-1 border-b border-edge bg-panel px-3 text-xs">
-    {#each [['dashboard', 'Dashboard'], ['developer', 'Developer']] as [id, label] (id)}
+    {#each [['dashboard', 'Dashboard'], ['airport', 'Airport'], ['developer', 'Developer']] as [id, label] (id)}
       <button
         class="border-b-2 px-3 py-2 font-medium {tab === id
           ? 'border-info text-ink'
@@ -29,8 +31,9 @@
   </nav>
   <main class="grid min-h-0 flex-1 grid-cols-[1fr_300px] gap-4 p-4">
     <div class="min-h-0 overflow-auto">
-      {#if tab === 'dashboard'}<TelemetryPanel />{:else}<DevPanel />{/if}
+      {#if tab === 'dashboard'}<TelemetryPanel />{:else if tab === 'airport'}<AirportPanel
+        />{:else}<DevPanel />{/if}
     </div>
-    <aside class="min-h-0 overflow-auto"><SourcePanel /></aside>
+    <aside class="min-h-0 space-y-4 overflow-auto"><SourcePanel /><NavDataPanel /></aside>
   </main>
 </div>

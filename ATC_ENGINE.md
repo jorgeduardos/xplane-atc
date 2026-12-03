@@ -192,7 +192,7 @@ PhraseologyPlan slots. Any mismatch:
 | KDWH RW17R runway end (physical) | ✅ 30.0733140, −95.5548140, displaced threshold 307 m, 172.8°T | apt.dat row 100 |
 | KDWH ATC ownership | ≤1,999 ft: HOOKS twr (118.4/127.4); above: HOUSTON tracon (incl. 119.7). Class D HOOKS MEML | atc.dat, airspace.txt |
 | KDWH freqs | ATIS 128.375, CD 119.45, GND 121.8, TWR 118.4 / 127.4, APP/DEP 119.7 | apt.dat |
-| KGLS exists, elev 6 ft | ✅ | aptmeta |
+| KGLS exists, elev 6 ft | ✅ ARINC 6 ft; **apt.dat header says 0 ft** (scenery). Both kept; ATC uses ARINC (`navMeta`) | earth_aptmeta.dat vs apt.dat |
 | KGLS RNAV (GPS) RWY 14 (`R14`) | ✅ | CIFP KGLS.dat |
 | FOMAH is an IAF for R14 | ✅ transition `FOMAH`: FOMAH (IAF) → UCENU (IF), at or above 3,000 | CIFP APPCH |
 | Other transition | `BOBLE` → UCENU | CIFP |
@@ -200,7 +200,7 @@ PhraseologyPlan slots. Any mismatch:
 | Missed approach | climb to +1,200, direct DELVE, +3,000, hold at DELVE (R turns, 271° inbound) | CIFP |
 | FOMAH position | 29.324111, −95.166422 | earth_fix.dat |
 
-All rows above (except KGLS freqs) are asserted automatically by `tests/integration/installed-navdata.test.ts` when `XPLANE_ROOT` is set. Note that apt.dat runway ends are **physical** ends and CIFP RWY records are **landing thresholds**: use the CIFP point for approach geometry and the apt.dat end plus displacement for takeoff position.
+All rows above (except KGLS freqs) are asserted automatically by `tests/integration/installed-navdata.test.ts` when `XPLANE_ROOT` is set. **Airport elevation and transition altitude:** use `navMeta` (earth_aptmeta.dat, the same ARINC source and cycle as the GPS) when present, and fall back to apt.dat labeled as scenery. Note that apt.dat runway ends are **physical** ends and CIFP RWY records are **landing thresholds**: use the CIFP point for approach geometry and the apt.dat end plus displacement for takeoff position.
 | KGLS freqs | ASOS 123.95, CD 135.35, GND 118.625, TWR 120.575, Houston APP/DEP 134.45 | apt.dat |
 | Cruise 3,000 ft | consistent with transition minimum. MEA and MVA not validated | — |
 

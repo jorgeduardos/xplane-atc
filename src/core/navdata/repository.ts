@@ -7,6 +7,7 @@ import { assembleProcedures, parseCifp, type CifpFile, type Procedure } from './
 import type {
   Airport,
   AirportFrequency,
+  AirportNavMeta,
   Airspace,
   AltitudeLimit,
   AtcFacility,
@@ -20,6 +21,8 @@ import type {
 } from './types';
 
 export interface AirportDetail extends Airport {
+  /** ARINC metadata (GPS data source); null if the airport is not in earth_aptmeta.dat. */
+  navMeta: AirportNavMeta | null;
   runways: Runway[];
   frequencies: AirportFrequency[];
 }
@@ -156,8 +159,35 @@ export class NavDataRepository {
     if (!row) return null;
     return {
       ...toAirport(row),
+      navMeta: this.navMeta(row.icao_code ?? row.icao),
       runways: this.runways(row.icao),
       frequencies: this.frequencies(row.icao),
+    };
+  }
+
+  navMeta(ident: string): AirportNavMeta | null {
+    const r = this.db
+      .prepare(
+        'SELECT region, lat, lon, elevation_ft, transition_alt_ft, transition_level_fl FROM aptmeta WHERE ident = ?',
+      )
+      .get(ident) as
+      | {
+          region: string;
+          lat: number;
+          lon: number;
+          elevation_ft: number;
+          transition_alt_ft: number | null;
+          transition_level_fl: number | null;
+        }
+      | undefined;
+    if (!r) return null;
+    return {
+      region: r.region,
+      lat: r.lat,
+      lon: r.lon,
+      elevationFt: r.elevation_ft,
+      transitionAltFt: r.transition_alt_ft,
+      transitionLevelFl: r.transition_level_fl,
     };
   }
 
