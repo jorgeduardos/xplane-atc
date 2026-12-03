@@ -11,6 +11,7 @@ import type { SimAdapter } from '../core/sim/SimAdapter';
 import { SettingsStore } from './settings';
 import { NavDataManager, checkXPlaneRoot, detectXPlaneRoot } from './navdata';
 import { DEFAULT_REQUEST, FlightPlanStore } from './flightplan';
+import { FlightStateService } from './flightstate';
 import { FlightPlanRequestSchema } from '../core/flightplan';
 import scenarioFlightPlan from '../../fixtures/flightplans/n31634-kdwh-kgls.json';
 import { writeFileSync } from 'node:fs';
@@ -24,6 +25,7 @@ const recordingsDir = join(app.getPath('userData'), 'recordings');
 const telemetry = new TelemetryService({ appVersion: app.getVersion() });
 const navdata = new NavDataManager(join(app.getPath('userData'), 'navdata.sqlite'));
 const flightPlans = new FlightPlanStore(join(app.getPath('userData'), 'flightplan.json'), navdata);
+const flightState = new FlightStateService(navdata);
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -72,12 +74,14 @@ function buildAdapter(s: SimSettings): SimAdapter {
 async function applySettings(s: SimSettings): Promise<void> {
   try {
     await telemetry.setAdapter(buildAdapter(s), s.staleAfterMs);
+    flightState.resetSession();
   } catch (err) {
     // Never fall back to mock data silently: fall back to the live X-Plane
     // adapter, which reports its own (dis)connection state honestly.
     console.error('[main] failed to start adapter, falling back to X-Plane', err);
     settings.update({ source: 'xplane-web' });
     await telemetry.setAdapter(buildAdapter(settings.get()), s.staleAfterMs);
+    flightState.resetSession();
   }
 }
 
@@ -177,6 +181,7 @@ function registerIpc(): void {
     const parsed = AirportIdentSchema.safeParse(ident);
     return parsed.success ? navdata.airportInfo(parsed.data) : null;
   });
+  handle(IPC.fsGet, () => ({ view: flightState.currentView(), recent: flightState.recent() }));
   handle(IPC.fpGet, () => flightPlans.get());
   handle(IPC.fpBuild, (_e, req) => flightPlans.build(req));
   handle(IPC.fpScenario, () =>
@@ -227,7 +232,14 @@ async function loadNavData(): Promise<void> {
 }
 
 function wirePushes(): void {
-  navdata.changed.on((s) => win?.webContents.send(IPC.navdataPush, s));
+  navdata.changed.on((s) => {
+    win?.webContents.send(IPC.navdataPush, s);
+    if (s.state === 'ready') flightState.navdataChanged();
+  });
+  flightPlans.changed.on((plan) => flightState.setPlan(plan));
+  telemetry.telemetry.on((t) => flightState.onTelemetry(t));
+  flightState.view.on((v) => win?.webContents.send(IPC.fsView, v));
+  flightState.events.on((e) => win?.webContents.send(IPC.fsEvent, e));
   telemetry.telemetry.on((t) => win?.webContents.send(IPC.telemetry, t));
   telemetry.status.on((s) => win?.webContents.send(IPC.status, s));
   let lastRaw = 0;
@@ -245,6 +257,7 @@ function wirePushes(): void {
 app.whenReady().then(async () => {
   registerIpc();
   wirePushes();
+  flightState.setPlan(flightPlans.get().plan);
   createWindow();
   await applySettings(settings.get());
   void loadNavData();

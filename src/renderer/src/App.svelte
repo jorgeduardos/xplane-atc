@@ -8,6 +8,7 @@
   import NavDataPanel from './lib/components/NavDataPanel.svelte';
   import AirportPanel from './lib/components/AirportPanel.svelte';
   import FlightPlanPanel from './lib/components/FlightPlanPanel.svelte';
+  import FlightStateCard from './lib/components/FlightStateCard.svelte';
 
   let tab = $state<'dashboard' | 'plan' | 'airport' | 'developer'>('dashboard');
   onMount(() => app.init());
@@ -42,6 +43,8 @@
         <DevPanel />
       {/if}
     </div>
-    <aside class="min-h-0 space-y-4 overflow-auto"><SourcePanel /><NavDataPanel /></aside>
+    <aside class="min-h-0 space-y-4 overflow-auto">
+      <FlightStateCard /><SourcePanel /><NavDataPanel />
+    </aside>
   </main>
 </div>

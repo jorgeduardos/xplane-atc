@@ -38,9 +38,12 @@ function calling.**
 - ☑ Geo library (great circle, cross/along track, wind triangle, turn radius, intercepts, descent, point in polygon) with unit tests. ☐ property tests.
 - ☑ Flight plan model (zod), `buildFlightPlan` from filed inputs to navdata-resolved waypoints (runway, SID/STAR/approach and transition checks). Route parser: DCT, airways with direction rules, nearest-duplicate resolution, issues instead of guesses. X-Plane `.fms` v1100 import (positions checked against navdata, cycle mismatch warning) and export to `Output/FMS plans`. Editor tab, persisted in `userData/flightplan.json`. Scenario fixture `fixtures/flightplans/n31634-kdwh-kgls.json` (filed inputs only).
   - ☐ Not yet: lat/lon tokens and SID/STAR names inside route strings; SID/STAR/approach legs are not expanded into the waypoint list (Phase 5 leg geometry). ForeFlight: investigate exported route formats (FPL/GPX/KML), no private APIs.
-- ☐ MapLibre map: aircraft, track, filed and cleared routes, airports, fixes, runways, approach overlay (offline vector style, no paid tiles).
-- ☐ Flight state FSM, detectors, EventBus. Mid-flight initialization.
+- ☐ (next) MapLibre map: aircraft, track, filed and cleared routes, airports, fixes, runways, approach overlay (offline vector style, no paid tiles).
+- ☑ Flight state FSM (`src/core/flightstate`), detectors, EventBus (`src/core/events`), mid-flight initialization. Pure and deterministic, on a sim-scaled clock (frozen while paused or stale). Wired into main with nearby-runway refresh. Phase chip, flight-state card, and event log in the Developer tab.
+  - ☐ Deferred, documented in ARCHITECTURE §6: `clearance`, `pushback`, `holding_short` and `holding` phases, altitude/heading/route deviation and squawk-mismatch detectors (need ClearanceStore, Phase 4), airspace and facility-boundary events (Phase 4), TOD (Phase 5).
 - **Exit:** replaying a KDWH→KGLS recording produces the expected phase and event sequence (golden test).
+  - ☑ Synthetic golden flight (ZZAA→ZZBB, ramp to ramp) plus an opt-in golden that flies a generated trajectory over the real KDWH 17R → FOMAH → RNAV 14 plan built from installed navdata.
+  - ☐ Needs a **real recorded** KDWH→KGLS flight from X-Plane (user to fly and record) to replace the generated trajectory.
 
 ## Phase 3 — AI communications (vertical slice, part 2)
 - ☐ Secrets (safeStorage), settings, pricing registry, CostMeter, BudgetGuard.

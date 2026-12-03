@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from '../state.svelte';
+  import { phaseLabel } from '../format';
 
   const sourceLabel = { 'xplane-web': 'X-Plane', mock: 'MOCK SIM', replay: 'REPLAY' } as const;
 
@@ -56,6 +57,11 @@
     <span class="h-2.5 w-2.5 rounded-full {dot[sim.tone]}"></span>
     <span class="text-ink/90">{sim.text}</span>
   </div>
+  {#if app.flight?.phase}
+    <span class="rounded bg-panel-2 px-2 py-0.5 text-xs text-ink" title="Inferred flight phase">
+      {phaseLabel(app.flight.phase)}
+    </span>
+  {/if}
   <div class="ml-auto flex items-center gap-4 text-xs text-dim">
     {#if app.status?.recording.active}
       <span class="flex items-center gap-1.5 text-bad">

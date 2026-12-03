@@ -3,8 +3,9 @@
 import type { NormalizedTelemetry } from './telemetry';
 import type { FlightPlan } from '../core/flightplan/types';
 import type { FlightPlanRequest } from '../core/flightplan/build';
+import type { AnyFlightEvent, FlightPhase } from '../core/events/types';
 
-export type { FlightPlan, FlightPlanRequest };
+export type { FlightPlan, FlightPlanRequest, AnyFlightEvent, FlightPhase };
 
 export type SimSource = 'xplane-web' | 'mock' | 'replay';
 
@@ -97,6 +98,16 @@ export interface FlightPlanState {
   warnings: string[];
 }
 
+export interface FlightStateView {
+  phase: FlightPhase | null;
+  nextWaypoint: string | null;
+  nextApproachFix: string | null;
+  distDestNm: number | null;
+  runway: string | null;
+  approach: string | null;
+  contextIssues: string[];
+}
+
 export interface RendererApi {
   getSettings(): Promise<SimSettings>;
   updateSettings(patch: Partial<SimSettings>): Promise<SimSettings>;
@@ -117,6 +128,9 @@ export interface RendererApi {
   loadScenarioFlightPlan(): Promise<FlightPlanState>;
   importFms(): Promise<FlightPlanState | null>;
   exportFms(): Promise<{ path: string } | { error: string } | null>;
+  getFlightState(): Promise<{ view: FlightStateView; recent: AnyFlightEvent[] }>;
+  onFlightState(cb: (v: FlightStateView) => void): () => void;
+  onFlightEvent(cb: (e: AnyFlightEvent) => void): () => void;
 }
 
 export const IPC = {
@@ -139,4 +153,7 @@ export const IPC = {
   fpScenario: 'flightplan:scenario',
   fpImport: 'flightplan:import-fms',
   fpExport: 'flightplan:export-fms',
+  fsGet: 'flightstate:get',
+  fsView: 'push:flightstate',
+  fsEvent: 'push:flight-event',
 } as const;

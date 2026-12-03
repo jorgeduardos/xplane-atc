@@ -72,3 +72,10 @@ export function airacAgeCycles(cycle: string, now: Date = new Date()): number | 
   const currentNn = Math.min(13, Math.floor(doy / 28) + 1);
   return ((now.getUTCFullYear() % 100) - yy) * 13 + (currentNn - nn);
 }
+
+/** "approach_transition" → "Approach transition" */
+export function phaseLabel(p: string | null): string {
+  if (!p) return '—';
+  const t = p.replace(/_/g, ' ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}

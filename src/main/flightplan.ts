@@ -15,6 +15,8 @@ import {
 } from '../core/flightplan';
 import type { FlightPlanState } from '../shared/ipc';
 import type { NavDataManager } from './navdata';
+import { Emitter } from '../core/util/emitter';
+import type { FlightPlan } from '../core/flightplan/types';
 
 const StoredSchema = z.object({
   request: FlightPlanRequestSchema.nullable(),
@@ -36,6 +38,8 @@ function issueText(i: BuildIssue): string {
 
 /** Active flight plan, persisted in userData. All building goes through navdata. */
 export class FlightPlanStore {
+  /** Fires when the active plan changes. */
+  readonly changed = new Emitter<FlightPlan | null>();
   private state: FlightPlanState = { request: null, plan: null, issues: [], warnings: [] };
 
   constructor(
@@ -79,6 +83,7 @@ export class FlightPlanStore {
     if (!r.plan) return { request: req.data, plan: this.state.plan, issues, warnings };
     this.state = { request: req.data, plan: r.plan, issues, warnings };
     this.save();
+    this.changed.emit(r.plan);
     return this.get();
   }
 

@@ -2,7 +2,10 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC, type RendererApi } from '../shared/ipc-contract';
 
 function subscribe<T>(channel: string, cb: (v: T) => void): () => void {
-  const listener = (_e: IpcRendererEvent, v: T): void => cb(v);
+  // Block body: never hand a renderer return value back across the bridge.
+  const listener = (_e: IpcRendererEvent, v: T): void => {
+    cb(v);
+  };
   ipcRenderer.on(channel, listener);
   return () => ipcRenderer.removeListener(channel, listener);
 }
@@ -28,6 +31,9 @@ const api: RendererApi = {
   loadScenarioFlightPlan: () => ipcRenderer.invoke(IPC.fpScenario),
   importFms: () => ipcRenderer.invoke(IPC.fpImport),
   exportFms: () => ipcRenderer.invoke(IPC.fpExport),
+  getFlightState: () => ipcRenderer.invoke(IPC.fsGet),
+  onFlightState: (cb) => subscribe(IPC.fsView, cb),
+  onFlightEvent: (cb) => subscribe(IPC.fsEvent, cb),
 };
 
 contextBridge.exposeInMainWorld('atc', api);

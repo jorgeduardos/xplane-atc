@@ -18,6 +18,10 @@ import {
   writeFms,
 } from '../../src/core/flightplan';
 import scenarioPlan from '../../fixtures/flightplans/n31634-kdwh-kgls.json';
+import { destination } from '../../src/core/geo/geo';
+import { buildFlightContext, FlightStateEngine } from '../../src/core/flightstate';
+import { EventBus } from '../../src/core/events/EventBus';
+import { generateFlight } from '../helpers/flightGen';
 
 // Opt-in: XPLANE_ROOT=/path/to/X-Plane\ 12 npm test
 // Expected values = ATC_ENGINE.md §7 scenario table, which was read from the
@@ -210,5 +214,111 @@ describe.skipIf(!enabled)('installed X-Plane navdata: flight plans', () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(0);
+  });
+
+  it('flight-state golden: synthetic trajectory over the real KDWH 17R → FOMAH → RNAV 14 plan', () => {
+    const lookup = routeLookup(repo);
+    const { plan } = buildFlightPlan(
+      lookup,
+      lookup,
+      FlightPlanRequestSchema.parse(scenarioPlan),
+      repo.navCycle(),
+    );
+    const ctx = buildFlightContext(repo, plan);
+    expect(ctx.issues).toEqual([]);
+    expect(ctx.approach!.fixes.find((f) => f.ident === 'UCENU')!.roles).toEqual(['IF', 'FACF']);
+    expect(ctx.approach!.fixes.map((f) => `${f.ident}:${f.role}`)).toEqual([
+      'FOMAH:IAF',
+      'UCENU:IF',
+      'SWANE:FAF',
+      'RW14:MAP',
+    ]);
+    // All positions below come from the installed navdata (no literals).
+    const dep = ctx.departure!;
+    const r17 = dep.runways.flatMap((r) => r.ends).find((e) => e.ident === '17R')!;
+    const des = ctx.destination!;
+    const r14 = des.runways.flatMap((r) => r.ends).find((e) => e.ident === '14')!;
+    const fix = (id: string) => ctx.approach!.fixes.find((f) => f.ident === id)!;
+    const start = destination(r17, r17.headingTrueDeg, 0.1);
+    const frames = generateFlight(
+      {
+        pos: start,
+        altFt: dep.elevationFt,
+        groundElevFt: dep.elevationFt,
+        headingTrueDeg: r17.headingTrueDeg,
+      },
+      [
+        {
+          durationS: 10,
+          gsKt: 0,
+          altFt: dep.elevationFt,
+          onGround: true,
+          headingTrueDeg: r17.headingTrueDeg,
+        },
+        {
+          to: destination(r17, r17.headingTrueDeg, 0.5),
+          gsKt: 55,
+          altFt: dep.elevationFt,
+          onGround: true,
+        },
+        { to: destination(r17, r17.headingTrueDeg, 2), gsKt: 70, altFt: dep.elevationFt + 700 },
+        { to: destination(r17, r17.headingTrueDeg, 14), gsKt: 90, altFt: 3000 },
+        { to: fix('FOMAH'), gsKt: 100, altFt: 3000 },
+        { to: fix('UCENU'), gsKt: 95, altFt: 3000 },
+        { to: fix('SWANE'), gsKt: 85, altFt: 1800 },
+        { to: fix('RW14'), gsKt: 75, altFt: des.elevationFt + 50 },
+        {
+          to: destination(fix('RW14'), r14.headingTrueDeg, 0.3),
+          gsKt: 40,
+          altFt: des.elevationFt,
+          onGround: true,
+        },
+        {
+          to: destination(
+            destination(fix('RW14'), r14.headingTrueDeg, 0.3),
+            r14.headingTrueDeg + 90,
+            0.1,
+          ),
+          gsKt: 10,
+          altFt: des.elevationFt,
+          onGround: true,
+        },
+        { durationS: 5, gsKt: 0, altFt: des.elevationFt, onGround: true },
+      ],
+    );
+    const engine = new FlightStateEngine();
+    engine.setContext(ctx);
+    const bus = new EventBus();
+    const events = frames.flatMap((t) => bus.publish(engine.tick(t)));
+    const phases = events.flatMap((e) =>
+      e.type === 'phase.changed'
+        ? [e.payload.to]
+        : e.type === 'session.initialized'
+          ? [e.payload.inferredPhase]
+          : [],
+    );
+    expect(phases).toEqual([
+      'lined_up',
+      'takeoff_roll',
+      'initial_climb',
+      'departure',
+      'enroute_climb',
+      'cruise',
+      'arrival',
+      'approach_transition',
+      'final_approach',
+      'landing_rollout',
+      'runway_exit',
+      'taxi_to_parking',
+    ]);
+    expect(events.find((e) => e.type === 'airborne')?.payload).toEqual({
+      airport: 'KDWH',
+      runway: '17R',
+    });
+    expect(events.find((e) => e.type === 'faf.crossed')?.payload).toMatchObject({ ident: 'SWANE' });
+    expect(events.find((e) => e.type === 'landed')?.payload).toEqual({
+      airport: 'KGLS',
+      runway: '14',
+    });
   });
 });

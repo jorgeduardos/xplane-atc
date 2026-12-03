@@ -327,6 +327,8 @@ Key transitions (thresholds configurable; values here are defaults for light GA)
 | final_approach → landing_rollout | onGround for 2 s on destination runway |
 | airborne → holding | cleared hold ∧ at fix ∧ turning to outbound |
 
+**Implementation status (Phase 2):** implemented in `src/core/flightstate/FlightStateEngine.ts`, with thresholds in `config.ts` (zod-validated defaults). Not yet detected, because they need clearances or geometry we don't have: `clearance` and `pushback` (Phase 4), `holding_short` (no hold-short line geometry imported), and `holding` (Phase 5). Until clearances exist, `arrival → approach_transition` fires on the **geometric crossing of the first approach fix** instead of "cleared approach". `departure → enroute_climb` uses distance only. Fix crossings are edge-triggered (not passed → passed between ticks, within 5 nm). Being beyond a fix when tracking starts is never a crossing. Approach fixes keep every CIFP role (e.g. KGLS UCENU is IF on the transition and FACF on the final).
+
 **Starting mid-flight:** on the first valid frame, a `PhaseInitializer` derives
 the phase from position (on runway, on ground elsewhere, or airborne), altitude
 relative to the plan, distance to departure and destination, and approach

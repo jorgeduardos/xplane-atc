@@ -304,7 +304,8 @@ export class MockSimAdapter implements SimAdapter {
       tasMps: this.gsKt / KT_PER_MPS,
       onGroundAny: onGround ? 1 : 0,
       paused: this.paused ? 1 : 0,
-      simSpeed: this.paused ? 0 : 1,
+      // Accelerated playback is reported like X-Plane time acceleration, so sim-time logic stays correct.
+      simSpeed: this.paused ? 0 : this.speed,
       zuluSec: 54_000 + this.simTimeS,
       localDateDays: 335,
       groundSpeedMult: 1,
