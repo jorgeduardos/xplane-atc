@@ -10,15 +10,21 @@
   import FlightPlanPanel from './lib/components/FlightPlanPanel.svelte';
   import FlightStateCard from './lib/components/FlightStateCard.svelte';
   import MapPanel from './lib/components/MapPanel.svelte';
+  import CommsPanel from './lib/components/CommsPanel.svelte';
+  import { comms } from './lib/comms.svelte';
 
-  let tab = $state<'dashboard' | 'map' | 'plan' | 'airport' | 'developer'>('dashboard');
-  onMount(() => app.init());
+  let tab = $state<'dashboard' | 'comms' | 'map' | 'plan' | 'airport' | 'developer'>('dashboard');
+  onMount(() => {
+    const a = app.init();
+    const c = comms.init();
+    return () => (a(), c());
+  });
 </script>
 
 <div class="flex h-full flex-col">
   <StatusBar />
   <nav class="flex gap-1 border-b border-edge bg-panel px-3 text-xs">
-    {#each [['dashboard', 'Dashboard'], ['map', 'Map'], ['plan', 'Flight plan'], ['airport', 'Airport'], ['developer', 'Developer']] as [id, label] (id)}
+    {#each [['dashboard', 'Dashboard'], ['comms', 'Comms'], ['map', 'Map'], ['plan', 'Flight plan'], ['airport', 'Airport'], ['developer', 'Developer']] as [id, label] (id)}
       <button
         class="border-b-2 px-3 py-2 font-medium {tab === id
           ? 'border-info text-ink'
@@ -36,6 +42,8 @@
     <div class="min-h-0 overflow-auto">
       {#if tab === 'dashboard'}
         <TelemetryPanel />
+      {:else if tab === 'comms'}
+        <CommsPanel />
       {:else if tab === 'map'}
         <MapPanel />
       {:else if tab === 'plan'}

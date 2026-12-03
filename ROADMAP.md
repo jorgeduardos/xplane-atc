@@ -47,14 +47,18 @@ function calling.**
   - ☐ Needs a **real recorded** KDWH→KGLS flight from X-Plane (user to fly and record) to replace the generated trajectory.
 
 ## Phase 3 — AI communications (vertical slice, part 2)
-- ☐ Secrets (safeStorage), settings, pricing registry, CostMeter, BudgetGuard.
-- ☐ Audio: capture and playback worklets, device selection, PTT state machine (keyboard in-app, X-Plane command, uiohook global).
-- ☐ `OpenAIRealtimeProvider` + `MockAiProvider`. ToolRouter with read tools only.
-- ☐ Static ATC prompt v1. `[RADAR]` context items.
-- ☐ **Slice demo:** pilot asks "Houston, N31634, say my altitude and distance to FOMAH". The model answers correctly from tools and telemetry.
-- ☐ Proactive transmissions through ControllerTask (altitude deviation as the first one).
-- ☐ Transcript panel. Usage dashboard.
-- ☐ Benchmark harness: recorded sessions × models → latency, cost per hour, phraseology accuracy.
+- ☑ Secrets: OS credential storage via Electron `safeStorage` (async API, Keychain on macOS), write-only from the renderer. AI settings (`ai-settings.json`). Pricing registry (`userData/pricing.json`, seeded from `src/core/ai/pricing.default.json`). Usage ledger (`usage.sqlite`). `BudgetGuard` checked before every billable send (session/day/month limits).
+- ☑ Audio: AudioWorklet capture (24 kHz PCM16, forwarded only while keyed, mic open only while connected to OpenAI) and playback (reports played ms for truncation). PTT state machine: X-Plane `intercom_ptt`/`contact_atc_ptt` command plus an in-app key and hold-to-talk button, 60 s stuck-key release.
+  - ☐ Global hotkey via `uiohook-napi` (D-003 source 2) deferred: native module and Accessibility permission. The X-Plane command covers PTT while the sim has focus.
+  - ☐ Input/output device selection (uses the OS defaults).
+- ☑ `OpenAIRealtimeProvider` (WebSocket from main; push-to-talk, no VAD) + `MockAiProvider` (offline, typed input, OS text-to-speech). ToolRouter with read tools only: aircraft state, flight plan, waypoint, airport, frequencies, approaches, controlling facility.
+- ☑ Static ATC prompt `atc-v1`. `[RADAR]` and `[FREQ]` system items per turn; no facility on the tuned frequency means no reply.
+- ☐ **Slice demo with the real API:** needs the user's OpenAI key. Offline equivalent passes: the mock answers "say altitude" and "how far to FOMAH" through the real tool router, with real navdata and sim data.
+- ◐ Proactive transmissions: ControllerTask + half-duplex scheduler (PTT, 1.5 s post-unkey quiet, ATC audio playing, pilot on the facility's frequency, expiry). First policy row implemented: **radar contact lost** (airborne, telemetry stale > 10 s).
+  - ☐ Altitude deviation moved to Phase 4: it needs an *assigned* altitude, which only exists once clearances do. The filed cruise altitude is not an ATC assignment.
+- ☑ Transcript panel (Comms tab). Usage panel (session/day/month cost, cost per connected hour, tokens, tool calls, unpriced records).
+- ☐ Benchmark harness (recorded sessions × models → latency, cost/hour, phraseology accuracy) and post-transmission audit: next.
+- ☐ Session rotation seeds a summary (currently rotates at 55 min with a fresh context).
 
 ## Phase 4 — Basic IFR ATC
 - ☐ ClearanceStore, validation rules, phraseology renderer (number pronunciation tests).

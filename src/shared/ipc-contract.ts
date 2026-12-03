@@ -5,6 +5,13 @@ import type { FlightPlan } from '../core/flightplan/types';
 import type { FlightPlanRequest } from '../core/flightplan/build';
 import type { AnyFlightEvent, FlightPhase } from '../core/events/types';
 import type { MapNavFeatures, MapPlanFeatures } from './geojson';
+import type { AiSettings } from '../core/ai/settings';
+import type { AiConnState, TranscriptEntry } from '../core/ai/provider';
+import type { BudgetStatus, SpendTotals } from '../core/ai/budget';
+import type { UsageRecord, UsageTokens } from '../core/ai/usage';
+import type { ToolCallRecord } from '../core/ai/tools/record';
+
+export type { AiSettings, AiConnState, TranscriptEntry, BudgetStatus, UsageRecord, ToolCallRecord };
 
 export type { MapNavFeatures, MapPlanFeatures };
 
@@ -111,6 +118,48 @@ export interface FlightStateView {
   contextIssues: string[];
 }
 
+/** API key status. The key itself never crosses IPC. */
+export interface SecretStatus {
+  configured: boolean;
+  last4: string | null;
+  encryptionAvailable: boolean;
+}
+
+export interface AiStatus {
+  provider: AiSettings['provider'];
+  model: string;
+  voice: string;
+  conn: AiConnState;
+  budget: BudgetStatus;
+  keyed: boolean;
+  lastError: string | null;
+  key: SecretStatus;
+}
+
+export interface UsageSummary {
+  totals: SpendTotals;
+  sessionResponses: number;
+  sessionTokens: UsageTokens;
+  /** Session cost divided by connected time; null until a few minutes have passed. */
+  costPerHourUsd: number | null;
+  unpricedRecords: number;
+  pricingVersion: string;
+  pricingIssue: string | null;
+  recent: UsageRecord[];
+  toolCalls: ToolCallRecord[];
+}
+
+export interface AtcAudioView {
+  itemId: string;
+  pcm16: Int16Array;
+}
+
+export interface PlaybackView {
+  itemId: string | null;
+  playedMs: number;
+  playing: boolean;
+}
+
 export interface RendererApi {
   getSettings(): Promise<SimSettings>;
   updateSettings(patch: Partial<SimSettings>): Promise<SimSettings>;
@@ -137,6 +186,25 @@ export interface RendererApi {
   getMapFeatures(req: MapFeaturesRequest): Promise<MapNavFeatures | null>;
   getMapPlan(): Promise<MapPlanFeatures>;
   onMapPlan(cb: (p: MapPlanFeatures) => void): () => void;
+  // AI (the API key is write-only from here)
+  getAiStatus(): Promise<AiStatus>;
+  getAiSettings(): Promise<AiSettings>;
+  updateAiSettings(patch: Partial<AiSettings>): Promise<AiSettings | { error: string }>;
+  setApiKey(key: string): Promise<SecretStatus | { error: string }>;
+  clearApiKey(): Promise<SecretStatus>;
+  aiConnect(): Promise<AiStatus>;
+  aiDisconnect(): Promise<AiStatus>;
+  aiSendText(text: string): Promise<string>;
+  getTranscript(): Promise<TranscriptEntry[]>;
+  getUsage(): Promise<UsageSummary>;
+  /** Fire-and-forget, low latency. */
+  aiPtt(active: boolean): void;
+  aiAudio(pcm16: Int16Array): void;
+  aiPlayback(p: PlaybackView): void;
+  onAiStatus(cb: (s: AiStatus) => void): () => void;
+  onTranscript(cb: (t: TranscriptEntry) => void): () => void;
+  onAtcAudio(cb: (a: AtcAudioView) => void): () => void;
+  onAiLog(cb: (line: string) => void): () => void;
 }
 
 export interface MapFeaturesRequest {
@@ -173,4 +241,21 @@ export const IPC = {
   mapFeatures: 'map:features',
   mapPlan: 'map:plan',
   mapPlanPush: 'push:map-plan',
+  aiStatus: 'ai:status',
+  aiSettingsGet: 'ai:settings:get',
+  aiSettingsUpdate: 'ai:settings:update',
+  aiKeySet: 'ai:key:set',
+  aiKeyClear: 'ai:key:clear',
+  aiConnect: 'ai:connect',
+  aiDisconnect: 'ai:disconnect',
+  aiSendText: 'ai:send-text',
+  aiTranscript: 'ai:transcript',
+  aiUsage: 'ai:usage',
+  aiPtt: 'ai:ptt',
+  aiAudio: 'ai:audio',
+  aiPlayback: 'ai:playback',
+  aiStatusPush: 'push:ai-status',
+  aiTranscriptPush: 'push:ai-transcript',
+  aiAudioPush: 'push:ai-audio',
+  aiLogPush: 'push:ai-log',
 } as const;

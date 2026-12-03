@@ -1,10 +1,24 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  session,
+  shell,
+  systemPreferences,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+} from 'electron';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AirportIdentSchema,
+  AiTextSchema,
   IPC,
   MapFeaturesRequestSchema,
+  PilotAudioSchema,
+  PlaybackSchema,
+  PttSchema,
   type RawFrameView,
   type SimSettings,
 } from '../shared/ipc';
@@ -18,6 +32,9 @@ import { SettingsStore } from './settings';
 import { NavDataManager, checkXPlaneRoot, detectXPlaneRoot } from './navdata';
 import { DEFAULT_REQUEST, FlightPlanStore } from './flightplan';
 import { FlightStateService } from './flightstate';
+import { AiService } from './ai';
+import { SecretStore } from './secrets';
+import { SqliteUsageLedger } from './usage-store';
 import { mapNavFeatures } from '../core/map/features';
 import { FlightPlanRequestSchema } from '../core/flightplan';
 import scenarioFlightPlan from '../../fixtures/flightplans/n31634-kdwh-kgls.json';
@@ -33,6 +50,19 @@ const telemetry = new TelemetryService({ appVersion: app.getVersion() });
 const navdata = new NavDataManager(join(app.getPath('userData'), 'navdata.sqlite'));
 const flightPlans = new FlightPlanStore(join(app.getPath('userData'), 'flightplan.json'), navdata);
 const flightState = new FlightStateService(navdata);
+const userData = app.getPath('userData');
+const secrets = new SecretStore(join(userData, 'openai-key.bin'));
+const ai = new AiService({
+  settingsPath: join(userData, 'ai-settings.json'),
+  pricingPath: join(userData, 'pricing.json'),
+  secrets,
+  ledger: new SqliteUsageLedger(join(userData, 'usage.sqlite')),
+  telemetry,
+  flightState,
+  flightPlans,
+  navdata,
+  staleAfterMs: () => settings.get().staleAfterMs,
+});
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -93,7 +123,7 @@ async function applySettings(s: SimSettings): Promise<void> {
 }
 
 /** Only our own renderer may call IPC. */
-function assertTrustedSender(e: IpcMainInvokeEvent): void {
+function assertTrustedSender(e: IpcMainInvokeEvent | IpcMainEvent): void {
   const url = e.senderFrame?.url ?? '';
   const ok = isDev
     ? url.startsWith(process.env['ELECTRON_RENDERER_URL'] as string)
@@ -111,7 +141,64 @@ function handle<T>(
   });
 }
 
+/** Fire-and-forget channel (audio, PTT): untrusted senders and bad payloads are dropped. */
+function listen(channel: string, fn: (arg: unknown) => void): void {
+  ipcMain.on(channel, (e, arg: unknown) => {
+    try {
+      assertTrustedSender(e);
+    } catch {
+      return;
+    }
+    fn(arg);
+  });
+}
+
+function registerAiIpc(): void {
+  handle(IPC.aiStatus, () => ai.statusView());
+  handle(IPC.aiSettingsGet, () => ai.getSettings());
+  handle(IPC.aiSettingsUpdate, (_e, patch) => {
+    try {
+      return ai.updateSettings(patch);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message.slice(0, 300) : 'invalid settings' };
+    }
+  });
+  // The key goes in, never out (OPENAI_INTEGRATION §12).
+  handle(IPC.aiKeySet, async (_e, key) => {
+    const r = await secrets.set(key);
+    ai.refresh();
+    return r;
+  });
+  handle(IPC.aiKeyClear, async () => {
+    ai.disconnect();
+    const r = await secrets.clear();
+    ai.refresh();
+    return r;
+  });
+  handle(IPC.aiConnect, () => ai.connect());
+  handle(IPC.aiDisconnect, () => ai.disconnect());
+  handle(IPC.aiSendText, (_e, text) => {
+    const r = AiTextSchema.safeParse(text);
+    return r.success ? ai.sendText(r.data) : 'invalid';
+  });
+  handle(IPC.aiTranscript, () => ai.transcriptEntries());
+  handle(IPC.aiUsage, () => ai.usageSummary());
+  listen(IPC.aiPtt, (v) => {
+    const r = PttSchema.safeParse(v);
+    if (r.success) ai.setAppPtt(r.data);
+  });
+  listen(IPC.aiAudio, (v) => {
+    const r = PilotAudioSchema.safeParse(v);
+    if (r.success) ai.pilotAudio(r.data);
+  });
+  listen(IPC.aiPlayback, (v) => {
+    const r = PlaybackSchema.safeParse(v);
+    if (r.success) ai.playback(r.data);
+  });
+}
+
 function registerIpc(): void {
+  registerAiIpc();
   handle(IPC.getSettings, () => settings.get());
   handle(IPC.updateSettings, async (_e, patch) => {
     const before = settings.get();
@@ -256,6 +343,10 @@ function wirePushes(): void {
   flightState.view.on((v) => win?.webContents.send(IPC.fsView, v));
   flightState.events.on((e) => win?.webContents.send(IPC.fsEvent, e));
   flightState.mapPlan.on((p) => win?.webContents.send(IPC.mapPlanPush, p));
+  ai.status.on((st) => win?.webContents.send(IPC.aiStatusPush, st));
+  ai.transcript.on((t) => win?.webContents.send(IPC.aiTranscriptPush, t));
+  ai.audioOut.on((a) => win?.webContents.send(IPC.aiAudioPush, a));
+  ai.devLog.on((line) => win?.webContents.send(IPC.aiLogPush, line));
   telemetry.telemetry.on((t) => win?.webContents.send(IPC.telemetry, t));
   telemetry.status.on((s) => win?.webContents.send(IPC.status, s));
   let lastRaw = 0;
@@ -270,7 +361,32 @@ function wirePushes(): void {
   });
 }
 
+/** Only microphone access, only for our own renderer; everything else is denied. */
+function restrictPermissions(): void {
+  const ours = (url: string): boolean =>
+    isDev
+      ? url.startsWith(process.env['ELECTRON_RENDERER_URL'] as string)
+      : url.startsWith('file://');
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) => {
+    const audioOnly =
+      permission === 'media' &&
+      'mediaTypes' in details &&
+      (details.mediaTypes ?? []).every((m) => m === 'audio');
+    cb(audioOnly && wc === win?.webContents && ours(details.requestingUrl));
+  });
+  session.defaultSession.setPermissionCheckHandler(
+    (wc, permission, origin) => permission === 'media' && wc === win?.webContents && ours(origin),
+  );
+}
+
 app.whenReady().then(async () => {
+  restrictPermissions();
+  await secrets.init();
+  if (
+    process.platform === 'darwin' &&
+    systemPreferences.getMediaAccessStatus('microphone') === 'not-determined'
+  )
+    void systemPreferences.askForMediaAccess('microphone');
   registerIpc();
   wirePushes();
   flightState.setPlan(flightPlans.get().plan);
@@ -287,6 +403,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  ai.shutdown();
   void telemetry.shutdown();
   void navdata.shutdown();
 });

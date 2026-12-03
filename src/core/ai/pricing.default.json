@@ -1,0 +1,26 @@
+{
+  "version": "openai-2026-12-03",
+  "_source": "https://developers.openai.com/api/docs/pricing and the model pages for gpt-realtime-2.1 / gpt-realtime-2.1-mini, read 2026-12-03. USD per 1M tokens; transcription per minute. Copied to userData/pricing.json on first run; edit that copy when prices change.",
+  "realtime": {
+    "gpt-realtime-2.1-mini": {
+      "audioIn": 10,
+      "audioCached": 0.3,
+      "audioOut": 20,
+      "textIn": 0.6,
+      "textCached": 0.06,
+      "textOut": 2.4
+    },
+    "gpt-realtime-2.1": {
+      "audioIn": 32,
+      "audioCached": 0.4,
+      "audioOut": 64,
+      "textIn": 4,
+      "textCached": 0.4,
+      "textOut": 24
+    }
+  },
+  "transcription": {
+    "gpt-4o-mini-transcribe": { "perMinute": 0.003, "textIn": 1.25, "textOut": 5 },
+    "gpt-4o-transcribe": { "perMinute": 0.006, "textIn": 2.5, "textOut": 10 }
+  }
+}

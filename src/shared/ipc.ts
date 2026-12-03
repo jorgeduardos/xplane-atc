@@ -58,4 +58,16 @@ export const MapFeaturesRequestSchema = z
   )
   .refine((b) => b.maxLat - b.minLat <= 30 && b.maxLon - b.minLon <= 40, 'box too large');
 
+export const AiTextSchema = z.string().trim().min(1).max(500);
+export const PttSchema = z.boolean();
+/** 24 kHz mono PCM16; chunks are ~40 ms, cap at 1 s. */
+export const PilotAudioSchema = z
+  .instanceof(Int16Array)
+  .refine((a) => a.length > 0 && a.length <= 24000, 'bad audio chunk');
+export const PlaybackSchema = z.object({
+  itemId: z.string().max(200).nullable(),
+  playedMs: z.number().min(0).max(600_000),
+  playing: z.boolean(),
+});
+
 export * from './ipc-contract';

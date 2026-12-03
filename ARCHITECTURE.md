@@ -375,6 +375,8 @@ renderer (dev panel). **The AI never subscribes to the EventBus directly.**
 
 ## 8. AI integration (summary; full detail in OPENAI_INTEGRATION.md)
 
+**Implementation (Phase 3):** `src/core/ai/` holds the provider interface (`provider.ts`), `OpenAIRealtimeProvider` (socket injected, so core does no network itself), `MockAiProvider`, `AiSession` (PTT edges → turns, ControllerTask scheduler, transcript), context tags (`context.ts`), prompt (`prompt.ts`), pricing/usage/budget, and `tools/` (router + read tools). Spoken forms are in `src/core/atc/phraseology.ts`. In main, `AiService` (`src/main/ai.ts`) builds the provider and owns reconnects and rotation. It is wired to `SecretStore` (safeStorage), `SqliteUsageLedger` and IPC. The renderer gets audio worklets (`public/*-worklet.js`), `comms.svelte.ts` and `CommsPanel.svelte`. The interface below is the design target; the shipped one differs slightly (`TurnContext` carries `respond`; `sendPilotText` exists for typed input).
+
 ```ts
 export interface AiProvider {
   readonly id: 'openai-realtime' | 'mock';

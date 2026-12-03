@@ -111,3 +111,11 @@ zoom in `src/core/map/features.ts`). Text labels are DOM markers because MapLibr
 needs glyph PBFs, which would mean fetching or bundling font files. Airspace shown: classes
 B, C and D from the OpenAir data. Coastlines/terrain are deliberately absent; a bundled
 open basemap (e.g. Natural Earth) can be added later if wanted.
+
+### D-019 Phase 3 AI wiring choices — Accepted (2026-12-03)
+- **Context as system items.** `[RADAR]`, `[FREQ]` and `[CONTROLLER TASK]` are `role: "system"` conversation items (verified allowed, `input_text` only), placed before the pilot's audio. The history stays append-only and the session `instructions` never change mid-session (cache-friendly).
+- **Stale telemetry ages in.** The last frame stays in memory when the sim stops sending, so AI context and tools mark it stale once it is older than `staleAfterMs` (`agedTelemetry`), on top of TelemetryService's own stale check (CLAUDE.md rule 9).
+- **Gate inside the provider.** `BudgetGuard` is injected into `OpenAIRealtimeProvider` and checked at PTT down, before every `response.create` (one code path) and for controller tasks. A blocked PTT sends no audio.
+- **Runaway guard.** At most 3 tool→response rounds per turn. Tool output is capped at 6,000 characters, arguments at 2,000.
+- **Unpriced model = refuse.** The OpenAI provider won't start for a model missing from `pricing.json` (no unmetered spend).
+- **Mic only when connected** to OpenAI. Permissions: only `media` (audio) for our own renderer; everything else denied.

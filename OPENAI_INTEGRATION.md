@@ -1,8 +1,9 @@
 # OpenAI Integration
 
 Source: OpenAI developer docs (Realtime guides, VAD, conversations, latency and
-cost, pricing), read 2026-12-02. Items marked **VERIFY** were not confirmed in
-the guides and must be checked against the API reference before implementation.
+cost, pricing), read 2026-12-02. The former **VERIFY** items were checked on 2026-12-03
+against the API reference (developers.openai.com/api/reference/resources/realtime),
+the conversations and WebSocket guides, the model pages and the pricing page. See §13.
 
 ## 1. API choice
 
@@ -44,7 +45,7 @@ per-facility voices need one Realtime session per voice (see §7).
     "tool_choice": "auto",
     "audio": {
       "input":  { "format": { "type": "audio/pcm", "rate": 24000 }, "turn_detection": null,
-                  "transcription": { "model": "<transcribe model>" } },   // VERIFY field path
+                  "transcription": { "model": "gpt-4o-mini-transcribe" } },
       "output": { "format": { "type": "audio/pcm", "rate": 24000 }, "voice": "cedar" }
     },
     "truncation": { "type": "retention_ratio", "retention_ratio": 0.8 }
@@ -69,15 +70,14 @@ turns on its own.
 **Proactive transmission (ControllerTask):**
 
 1. Scheduler confirms the channel is clear (ATC_ENGINE §6).
-2. `conversation.item.create` with `role: "user"`, text `[CONTROLLER TASK] facility=…; reason=…; say: "<rendered phraseology>"; expect_readback=true`. **VERIFY** whether `system`/`developer` roles are accepted in Realtime conversation items. If they are, use them instead of user-role tags.
+2. `conversation.item.create` with `role: "user"`, with `role: "system"` (verified: allowed in conversation items, `input_text` only) and text `[CONTROLLER TASK] facility=…; reason=…; say: "<rendered phraseology>"; expect_readback=true`.
 3. `response.create` with `response.instructions` restating "speak exactly the provided transmission; do not add instructions".
 4. `response.output_audio.delta` → playback. `response.output_audio_transcript.done` → audit (ATC_ENGINE §6).
 
 **Function calls:** on `response.function_call_arguments.done` (or the
 function_call item in `response.done`), the ToolRouter validates and executes,
 then sends `conversation.item.create {type: "function_call_output", call_id,
-output: JSON}` and `response.create`. Exact event sequencing is **VERIFY**
-against the API reference.
+output: JSON}` and `response.create`. Verified: the new `response.create` is required.
 
 ## 5. Tools
 
@@ -155,7 +155,7 @@ tokens, about 85% cache hit.
 | Uncached input per response (new audio ~300, text ~300) × 50 | 15k audio, 15k text | $0.150 + $0.009 |
 | Cached input × 50 (≈2.3k audio + 3.2k text) | 115k audio, 160k text | $0.035 + $0.010 |
 | Text out (tool args, etc.) | ~3k | $0.007 |
-| Pilot transcription (optional) | ~2 min | ~$0.01 (**VERIFY** model price) |
+| Pilot transcription (gpt-4o-mini-transcribe, $0.003/min) | ~2 min | ~$0.006 |
 | **Total** | | **≈ $0.30 / h** |
 
 Premium mode under the same assumptions comes to about $0.95/h. The estimate
@@ -186,3 +186,17 @@ recorded sessions replaces it.
 - The API key is stored with Electron `safeStorage` (Keychain on macOS, DPAPI on Windows), as an encrypted blob in `userData`. It is decrypted in main only when connecting.
 - The key never crosses IPC. The renderer can only call `secrets.set(key)` (write-only) and `secrets.status()` (configured yes/no, last 4 characters).
 - The key is redacted from logs (logger serializer).
+
+## 13. Verified API facts (2026-12-03)
+
+- Connect: `wss://api.openai.com/v1/realtime?model=…`, `Authorization: Bearer`. No `OpenAI-Beta` header appears in any GA example. First event `session.created`, then `conversation.created`. Session cap 60 min.
+- `session.update` needs `session.type: "realtime"`. The model is set by the URL, not the update. Voice can't change once audio was produced.
+- Paths: `output_modalities`, `instructions`, `tools[] {type:"function", name, description, parameters}`, `tool_choice`, `audio.input.{format, transcription.model, turn_detection:null}`, `audio.output.{format, voice, speed}`, `truncation` ("auto" | "disabled" | `{type:"retention_ratio", retention_ratio}`).
+- Item roles in `conversation.item.create`: user, assistant, **system** (`input_text` only). The `developer` role exists only in `response.create.input`.
+- Function calls: `response.function_call_arguments.done {call_id, name, arguments, item_id}`, and also as `function_call` items in `response.done.response.output[]`. Reply with `function_call_output {call_id, output}`, then `response.create`.
+- Audio out: `response.output_audio.delta` (base64) and `.done`. Transcript: `response.output_audio_transcript.delta/.done {transcript}`.
+- Input transcription: `conversation.item.input_audio_transcription.completed {item_id, transcript, usage}`. Usage is `{type:"tokens", input_tokens, output_tokens}` or `{type:"duration", seconds}`.
+- Usage: `response.done.response.usage {input_tokens, output_tokens, input_token_details {text_tokens, audio_tokens, image_tokens, cached_tokens, cached_tokens_details {text_tokens, audio_tokens, image_tokens}}, output_token_details {text_tokens, audio_tokens}}`.
+- `input_audio_buffer.commit` creates the user item but **no response**. `response.create` supports `instructions`, `conversation: "none"` (out of band), `metadata`, `input`, `tools`, `max_output_tokens`.
+- Error: `{type:"error", error {type, code, message, param, event_id}}`.
+- Transcription prices: gpt-4o-mini-transcribe $0.003/min, gpt-4o-transcribe $0.006/min.

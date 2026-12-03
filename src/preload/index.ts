@@ -37,6 +37,23 @@ const api: RendererApi = {
   getMapFeatures: (req) => ipcRenderer.invoke(IPC.mapFeatures, req),
   getMapPlan: () => ipcRenderer.invoke(IPC.mapPlan),
   onMapPlan: (cb) => subscribe(IPC.mapPlanPush, cb),
+  getAiStatus: () => ipcRenderer.invoke(IPC.aiStatus),
+  getAiSettings: () => ipcRenderer.invoke(IPC.aiSettingsGet),
+  updateAiSettings: (patch) => ipcRenderer.invoke(IPC.aiSettingsUpdate, patch),
+  setApiKey: (key) => ipcRenderer.invoke(IPC.aiKeySet, key),
+  clearApiKey: () => ipcRenderer.invoke(IPC.aiKeyClear),
+  aiConnect: () => ipcRenderer.invoke(IPC.aiConnect),
+  aiDisconnect: () => ipcRenderer.invoke(IPC.aiDisconnect),
+  aiSendText: (text) => ipcRenderer.invoke(IPC.aiSendText, text),
+  getTranscript: () => ipcRenderer.invoke(IPC.aiTranscript),
+  getUsage: () => ipcRenderer.invoke(IPC.aiUsage),
+  aiPtt: (active) => ipcRenderer.send(IPC.aiPtt, active),
+  aiAudio: (pcm16) => ipcRenderer.send(IPC.aiAudio, pcm16),
+  aiPlayback: (p) => ipcRenderer.send(IPC.aiPlayback, p),
+  onAiStatus: (cb) => subscribe(IPC.aiStatusPush, cb),
+  onTranscript: (cb) => subscribe(IPC.aiTranscriptPush, cb),
+  onAtcAudio: (cb) => subscribe(IPC.aiAudioPush, cb),
+  onAiLog: (cb) => subscribe(IPC.aiLogPush, cb),
 };
 
 contextBridge.exposeInMainWorld('atc', api);

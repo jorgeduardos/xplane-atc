@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '../state.svelte';
   import { phaseLabel } from '../format';
+  import { comms } from '../comms.svelte';
 
   const sourceLabel = { 'xplane-web': 'X-Plane', mock: 'MOCK SIM', replay: 'REPLAY' } as const;
 
@@ -71,8 +72,28 @@
     {/if}
     <span class="flex items-center gap-1.5">
       PTT
-      <span class="h-2.5 w-2.5 rounded-full {app.status?.ptt.active ? 'bg-ok' : 'bg-edge'}"></span>
+      <span
+        class="h-2.5 w-2.5 rounded-full {comms.keyed
+          ? 'bg-bad'
+          : app.status?.ptt.active
+            ? 'bg-ok'
+            : 'bg-edge'}"
+      ></span>
     </span>
-    <span>AI: not configured</span>
+    <span
+      class={comms.status?.budget.level === 'blocked'
+        ? 'text-bad'
+        : comms.status?.conn.kind === 'ready'
+          ? 'text-ok'
+          : comms.status?.conn.kind === 'error'
+            ? 'text-bad'
+            : ''}
+    >
+      AI: {!comms.status || comms.status.provider === 'off'
+        ? 'off'
+        : comms.status.budget.level === 'blocked'
+          ? 'budget reached'
+          : `${comms.status.provider === 'mock' ? 'mock' : comms.status.model} · ${comms.status.conn.kind}`}
+    </span>
   </div>
 </header>

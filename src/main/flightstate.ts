@@ -74,6 +74,14 @@ export class FlightStateService {
     }
   }
 
+  /** Phase and snapshot for AI context and tools (read-only). */
+  aiView(): {
+    phase: ReturnType<FlightStateEngine['currentPhase']>;
+    snapshot: ReturnType<FlightStateEngine['snapshot']>;
+  } {
+    return { phase: this.engine.currentPhase(), snapshot: this.engine.snapshot() };
+  }
+
   currentView(): FlightStateView {
     const s = this.engine.snapshot();
     return {
