@@ -10,6 +10,10 @@ import { readRecording } from '../core/telemetry/recording';
 import type { SimAdapter } from '../core/sim/SimAdapter';
 import { SettingsStore } from './settings';
 import { NavDataManager, checkXPlaneRoot, detectXPlaneRoot } from './navdata';
+import { DEFAULT_REQUEST, FlightPlanStore } from './flightplan';
+import { FlightPlanRequestSchema } from '../core/flightplan';
+import scenarioFlightPlan from '../../fixtures/flightplans/n31634-kdwh-kgls.json';
+import { writeFileSync } from 'node:fs';
 import defaultMockScenario from '../../fixtures/scenarios/mock-kdwh-17r-departure.json';
 
 const isDev = !app.isPackaged && process.env['ELECTRON_RENDERER_URL'] !== undefined;
@@ -19,6 +23,7 @@ const settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'
 const recordingsDir = join(app.getPath('userData'), 'recordings');
 const telemetry = new TelemetryService({ appVersion: app.getVersion() });
 const navdata = new NavDataManager(join(app.getPath('userData'), 'navdata.sqlite'));
+const flightPlans = new FlightPlanStore(join(app.getPath('userData'), 'flightplan.json'), navdata);
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -171,6 +176,43 @@ function registerIpc(): void {
   handle(IPC.navdataAirport, (_e, ident) => {
     const parsed = AirportIdentSchema.safeParse(ident);
     return parsed.success ? navdata.airportInfo(parsed.data) : null;
+  });
+  handle(IPC.fpGet, () => flightPlans.get());
+  handle(IPC.fpBuild, (_e, req) => flightPlans.build(req));
+  handle(IPC.fpScenario, () =>
+    flightPlans.build(FlightPlanRequestSchema.parse(scenarioFlightPlan)),
+  );
+  handle(IPC.fpImport, async () => {
+    if (!win) return null;
+    const root = settings.get().xplaneRoot;
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Import X-Plane flight plan',
+      ...(root ? { defaultPath: join(root, 'Output', 'FMS plans') } : {}),
+      filters: [{ name: 'X-Plane flight plan', extensions: ['fms'] }],
+      properties: ['openFile'],
+    });
+    const path = r.canceled ? null : (r.filePaths[0] ?? null);
+    if (!path) return null;
+    return flightPlans.importFms(path, flightPlans.get().request ?? DEFAULT_REQUEST);
+  });
+  handle(IPC.fpExport, async () => {
+    const text = flightPlans.fms();
+    const plan = flightPlans.get().plan;
+    if (!win || !text || !plan) return { error: 'No valid flight plan to export' };
+    const root = settings.get().xplaneRoot;
+    const name = `${plan.departure}${plan.destination}.fms`;
+    const r = await dialog.showSaveDialog(win, {
+      title: 'Export flight plan for X-Plane',
+      defaultPath: root ? join(root, 'Output', 'FMS plans', name) : name,
+      filters: [{ name: 'X-Plane flight plan', extensions: ['fms'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    try {
+      writeFileSync(r.filePath, text);
+      return { path: r.filePath };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
   });
 }
 

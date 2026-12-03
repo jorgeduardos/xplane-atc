@@ -8,6 +8,7 @@
 | Contract | Vitest | zod schemas for IPC, tool args and results. JSON Schema export snapshot. Outbound X-Plane message allowlist (read-only guarantee) |
 | Integration | Vitest | `ReplayAdapter` → normalizer → FSM → events → AtcEngine → `MockAiProvider` (with a real ToolRouter). Golden event and transmission sequences |
 | Navdata parsers / repository | Vitest | `tests/unit/navdata`, run on `fixtures/navdata-synthetic` (invented ZZ* idents in the open South Atlantic, no real data) through the full import → query pipeline |
+| Flight plan | Vitest | `tests/unit/flightplan`: route parser and `.fms` on a synthetic fake lookup. Installed-data test builds the scenario plan, round-trips `.fms`, and expands real airways near Houston **picked from the DB at runtime** (no hardcoded airway data) |
 | Navdata in Electron | manual / scratch smoke | `NavDataManager` (main) imports through a `?modulePath` worker that Vitest can't load. Verified by launching the built app with a fresh userData: import in ~6 s, KGLS lookup, schema v1→v2 rebuild |
 | Navdata integration | Vitest (opt-in: `XPLANE_ROOT` env) | `tests/integration/installed-navdata.test.ts` imports the real installed data (~7 s) and asserts the scenario expectations in ATC_ENGINE §7. Skipped in CI |
 | Live sim | manual + `probe:datarefs` | dataref availability, rates, PTT command latency |

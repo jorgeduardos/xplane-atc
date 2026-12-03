@@ -8,6 +8,16 @@ import { importNavData } from '../../src/core/navdata/importer';
 import { approachParts } from '../../src/core/navdata/parsers/cifp';
 import { resolveNavDataPaths } from '../../src/core/navdata/paths';
 import { NavDataRepository } from '../../src/core/navdata/repository';
+import {
+  buildFlightPlan,
+  FlightPlanRequestSchema,
+  fmsToPlan,
+  parseFms,
+  parseRoute,
+  routeLookup,
+  writeFms,
+} from '../../src/core/flightplan';
+import scenarioPlan from '../../fixtures/flightplans/n31634-kdwh-kgls.json';
 
 // Opt-in: XPLANE_ROOT=/path/to/X-Plane\ 12 npm test
 // Expected values = ATC_ENGINE.md §7 scenario table, which was read from the
@@ -113,5 +123,92 @@ describe.skipIf(!enabled)('installed X-Plane navdata: test scenario (ATC_ENGINE 
     const above = repo.facilitiesAt(a, 3000).map((h) => h.facility);
     expect(above.find((f) => f.role === 'tracon')?.frequenciesKhz).toContain(119700);
     expect(repo.airspacesAt(a, 1000, a.elevationFt).map((s) => s.cls)).toContain('D');
+  });
+});
+
+describe.skipIf(!enabled)('installed X-Plane navdata: flight plans', () => {
+  let dir: string;
+  let db: ReturnType<typeof openNavDb>;
+  let repo: NavDataRepository;
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'navdb-fp-'));
+    const paths = resolveNavDataPaths(root as string);
+    db = openNavDb(join(dir, 'nav.db'));
+    await importNavData(db, paths);
+    repo = new NavDataRepository(db, paths.cifpDir);
+  }, 120_000);
+  afterAll(() => {
+    db?.close();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('builds the N31634 scenario plan from the fixture', () => {
+    const req = FlightPlanRequestSchema.parse(scenarioPlan);
+    const { plan, issues } = buildFlightPlan(
+      routeLookup(repo),
+      routeLookup(repo),
+      req,
+      repo.navCycle(),
+    );
+    expect(issues).toEqual([]);
+    expect(plan!.waypoints.map((w) => `${w.ident}:${w.via}`)).toEqual([
+      'KDWH:ADEP',
+      'FOMAH:DCT',
+      'KGLS:ADES',
+    ]);
+    expect(plan!.waypoints[1]).toMatchObject({
+      kind: 'fix',
+      lat: 29.324111111,
+      lon: -95.166422222,
+    });
+    // .fms round trip, checked against navdata
+    const fms = writeFms(plan!);
+    expect(fms).toContain('APP R14\nAPPTRANS FOMAH');
+    const back = parseFms(fms);
+    expect(back.errors).toEqual([]);
+    expect(fmsToPlan(back.file!, routeLookup(repo)).warnings).toEqual([]);
+  });
+
+  it('reports unknown procedures, transitions and runways', () => {
+    const req = FlightPlanRequestSchema.parse({
+      ...scenarioPlan,
+      departureRunway: '99',
+      approach: { ident: 'R14', transition: 'NOPE1' },
+    });
+    const { plan, issues } = buildFlightPlan(routeLookup(repo), routeLookup(repo), req, null);
+    expect(plan).toBeNull();
+    expect(issues.map((i) => i.kind).sort()).toEqual(['unknown_runway', 'unknown_transition']);
+  });
+
+  it('expands real airways near Houston (cases derived from the installed data)', () => {
+    const kdwh = repo.airport('KDWH')!;
+    const chains = db
+      .prepare(
+        `SELECT a.name AS name, a.from_ident AS a, a.from_region AS ar, a.to_ident AS b, b.to_ident AS c, b.to_region AS cr
+         FROM airways a JOIN airways b ON a.name = b.name AND a.to_ident = b.from_ident AND a.to_region = b.from_region
+         WHERE a.direction = 'N' AND b.direction = 'N' AND a.from_region = 'K4' AND a.from_ident <> b.to_ident
+         LIMIT 400`,
+      )
+      .all() as { name: string; a: string; ar: string; b: string; c: string; cr: string }[];
+    const near = chains.filter((ch) => {
+      const [w] = repo
+        .resolveWaypoint(ch.a, kdwh)
+        .filter((x) => x.kind !== 'airport' && x.region === ch.ar);
+      return w !== undefined && distanceNm(kdwh, w) < 150;
+    });
+    expect(near.length).toBeGreaterThan(0);
+    let checked = 0;
+    for (const ch of near.slice(0, 10)) {
+      const r = parseRoute(routeLookup(repo), 'KDWH', 'KGLS', `${ch.a} ${ch.name} ${ch.c}`);
+      const blocking = r.issues.filter((i) => i.kind !== 'far_from_previous');
+      if (blocking.length) continue; // e.g. the airway has duplicate ident runs; covered by issue reporting
+      const ids = r.waypoints.map((w) => w.ident);
+      expect(ids[1]).toBe(ch.a);
+      expect(ids).toContain(ch.c);
+      expect(r.waypoints.filter((w) => w.via === ch.name).length).toBeGreaterThanOrEqual(2);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
   });
 });

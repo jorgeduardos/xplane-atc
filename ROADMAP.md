@@ -36,7 +36,8 @@ function calling.**
   - ☑ earth_aptmeta.dat (ARINC elevation and transition altitude/level) kept alongside apt.dat.
   - ☐ Not imported: markers, GS, FPAP/GLS, holds file (earth_hold.dat). CIFP leg geometry (arcs, CF/DF construction) is Phase 5.
 - ☑ Geo library (great circle, cross/along track, wind triangle, turn radius, intercepts, descent, point in polygon) with unit tests. ☐ property tests.
-- ☐ Flight plan model and editor. X-Plane `.fms` import/export. Route string parser (airways, DCT). ForeFlight: investigate exported route formats (FPL/GPX/KML), no private APIs.
+- ☑ Flight plan model (zod), `buildFlightPlan` from filed inputs to navdata-resolved waypoints (runway, SID/STAR/approach and transition checks). Route parser: DCT, airways with direction rules, nearest-duplicate resolution, issues instead of guesses. X-Plane `.fms` v1100 import (positions checked against navdata, cycle mismatch warning) and export to `Output/FMS plans`. Editor tab, persisted in `userData/flightplan.json`. Scenario fixture `fixtures/flightplans/n31634-kdwh-kgls.json` (filed inputs only).
+  - ☐ Not yet: lat/lon tokens and SID/STAR names inside route strings; SID/STAR/approach legs are not expanded into the waypoint list (Phase 5 leg geometry). ForeFlight: investigate exported route formats (FPL/GPX/KML), no private APIs.
 - ☐ MapLibre map: aircraft, track, filed and cleared routes, airports, fixes, runways, approach overlay (offline vector style, no paid tiles).
 - ☐ Flight state FSM, detectors, EventBus. Mid-flight initialization.
 - **Exit:** replaying a KDWH→KGLS recording produces the expected phase and event sequence (golden test).

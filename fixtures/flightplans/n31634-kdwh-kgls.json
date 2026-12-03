@@ -1,0 +1,19 @@
+{
+  "_sources": { "aircraftIcao": "acf/_ICAO in X-Plane 12 Aircraft/PiperWarrior/PiperWarrior.acf" },
+  "_note": "Filed inputs only. Positions, runways, procedures are resolved from the installed navdata at runtime (buildFlightPlan); identifiers verified against AIRAC 2406 in tests/integration/installed-navdata.test.ts.",
+  "callsign": "N31634",
+  "aircraftIcao": "PA28-161",
+  "flightRules": "IFR",
+  "departure": "KDWH",
+  "departureRunway": "17R",
+  "sid": null,
+  "destination": "KGLS",
+  "arrivalRunway": "14",
+  "star": null,
+  "approach": { "ident": "R14", "transition": "FOMAH" },
+  "alternate": null,
+  "cruiseAltFt": 3000,
+  "cruiseTasKt": null,
+  "routeText": "DCT FOMAH",
+  "remarks": "Home IFR training scenario"
+}

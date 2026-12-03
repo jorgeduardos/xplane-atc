@@ -1,6 +1,10 @@
 // Zod-free IPC contract: safe to import from the sandboxed preload
 // (which can only require 'electron'). Schemas live in ./ipc.ts.
 import type { NormalizedTelemetry } from './telemetry';
+import type { FlightPlan } from '../core/flightplan/types';
+import type { FlightPlanRequest } from '../core/flightplan/build';
+
+export type { FlightPlan, FlightPlanRequest };
 
 export type SimSource = 'xplane-web' | 'mock' | 'replay';
 
@@ -85,6 +89,14 @@ export interface AirportInfoView {
   approaches: { ident: string; name: string }[];
 }
 
+export interface FlightPlanState {
+  request: FlightPlanRequest | null;
+  plan: FlightPlan | null;
+  /** Human-readable problems from building/importing (navdata, file checks). */
+  issues: string[];
+  warnings: string[];
+}
+
 export interface RendererApi {
   getSettings(): Promise<SimSettings>;
   updateSettings(patch: Partial<SimSettings>): Promise<SimSettings>;
@@ -100,6 +112,11 @@ export interface RendererApi {
   reimportNavData(): Promise<NavDataStatus>;
   lookupAirport(ident: string): Promise<AirportInfoView | null>;
   onNavDataStatus(cb: (s: NavDataStatus) => void): () => void;
+  getFlightPlan(): Promise<FlightPlanState>;
+  buildFlightPlan(req: FlightPlanRequest): Promise<FlightPlanState>;
+  loadScenarioFlightPlan(): Promise<FlightPlanState>;
+  importFms(): Promise<FlightPlanState | null>;
+  exportFms(): Promise<{ path: string } | { error: string } | null>;
 }
 
 export const IPC = {
@@ -117,4 +134,9 @@ export const IPC = {
   navdataReimport: 'navdata:reimport',
   navdataAirport: 'navdata:airport',
   navdataPush: 'push:navdata',
+  fpGet: 'flightplan:get',
+  fpBuild: 'flightplan:build',
+  fpScenario: 'flightplan:scenario',
+  fpImport: 'flightplan:import-fms',
+  fpExport: 'flightplan:export-fms',
 } as const;

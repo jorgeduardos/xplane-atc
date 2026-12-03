@@ -23,6 +23,11 @@ const api: RendererApi = {
   reimportNavData: () => ipcRenderer.invoke(IPC.navdataReimport),
   lookupAirport: (ident) => ipcRenderer.invoke(IPC.navdataAirport, ident),
   onNavDataStatus: (cb) => subscribe(IPC.navdataPush, cb),
+  getFlightPlan: () => ipcRenderer.invoke(IPC.fpGet),
+  buildFlightPlan: (req) => ipcRenderer.invoke(IPC.fpBuild, req),
+  loadScenarioFlightPlan: () => ipcRenderer.invoke(IPC.fpScenario),
+  importFms: () => ipcRenderer.invoke(IPC.fpImport),
+  exportFms: () => ipcRenderer.invoke(IPC.fpExport),
 };
 
 contextBridge.exposeInMainWorld('atc', api);
