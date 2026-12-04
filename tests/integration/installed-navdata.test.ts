@@ -204,6 +204,60 @@ describe.skipIf(!enabled)('installed X-Plane navdata: test scenario (ATC_ENGINE 
   });
 
   // Also needs the real FAA I90 MVA files: MVA_DIR=~/Downloads/mva (D-024, D-025).
+  it('KCLL ILS 35: FAF ROWDY "at or above 2000" from altitude code H (glideslope 1968)', () => {
+    const g = resolveApproach(repo, repo.airport('KCLL')!, 'I35', null);
+    expect(g.issue).toBeNull();
+    const faf = g.approach!.fixes.find((f) => f.roles.includes('FAF'));
+    expect(faf).toMatchObject({ ident: 'ROWDY', minAltFt: 2000 });
+  });
+
+  it.skipIf(!mvaDir)('vectors to every KCLL approach with the I90 MVA charts', () => {
+    const charts = ['FUS3', 'FUS5'].map((c) => {
+      const p = parseMvaAixm(readFileSync(join(mvaDir!, `I90_MVA_${c}.xml`), 'utf8'));
+      return {
+        schema: 1 as const,
+        id: '0'.repeat(16),
+        label: `I90 ${c}`,
+        version: p.version,
+        facility: p.facility,
+        chart: p.chart,
+        sourceFile: c,
+        sha256: '0'.repeat(64),
+        importedAtMs: 0,
+        sectors: p.sectors,
+      };
+    });
+    const mva = new MvaIndex(charts);
+    const kcll = repo.airport('KCLL')!;
+    expect(mva.at(kcll)?.floorFt).toBe(2000);
+    const procs = repo.approaches('KCLL');
+    expect(procs.map((p) => p.ident).sort()).toEqual([
+      'B17',
+      'D29',
+      'I35',
+      'R11',
+      'R17',
+      'R29',
+      'R35',
+      'S11',
+      'T11',
+    ]);
+    for (const proc of procs) {
+      const g = resolveApproach(repo, kcll, proc.ident, null);
+      const vpa = approachParts(proc)
+        .final.map((l) => l.verticalAngleDeg)
+        .find((v): v is number => v !== null);
+      const fc = finalCourse(g.approach!, vpa === undefined ? null : Math.abs(vpa));
+      if (typeof fc === 'string') throw new Error(`${proc.ident}: ${fc}`);
+      for (const brg of [0, 90, 180, 270]) {
+        const p = planVectorsToFinal(destination(kcll, brg, 15), fc, 3, mva);
+        if (typeof p === 'string') throw new Error(`${proc.ident} from ${brg}: ${p}`);
+        expect(p.altFt).toBeGreaterThanOrEqual(Math.max(p.mvaFt, fc.faf.altFt));
+        expect(p.step.joinNm).toBeGreaterThanOrEqual(fc.gateNm + 2);
+      }
+    }
+  });
+
   it.skipIf(!mvaDir)('vectors to KGLS RNAV 14 with the I90 MVA charts', () => {
     const charts = ['FUS3', 'FUS5'].map((c) => {
       const p = parseMvaAixm(readFileSync(join(mvaDir!, `I90_MVA_${c}.xml`), 'utf8'));

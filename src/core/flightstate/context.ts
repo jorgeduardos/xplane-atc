@@ -165,7 +165,12 @@ export function resolveApproach(
     const minAltFt =
       l.altitude1 &&
       'ft' in l.altitude1 &&
-      (l.altitudeDescription === '+' || l.altitudeDescription === null)
+      // ARINC 424 5.29: '+' at or above, blank at; G/H (FAF) and I/J (FACF) on
+      // precision approaches: "at" (G, I) or "at or above" (H, J) in the first
+      // field, the glideslope altitude in the second.
+      (l.altitudeDescription === '+' ||
+        l.altitudeDescription === null ||
+        /^[GHIJ]$/.test(l.altitudeDescription))
         ? l.altitude1.ft
         : l.altitude1 &&
             'ft' in l.altitude1 &&
