@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import WebSocket from 'ws';
 import { BudgetGuard, type BudgetStatus } from '../core/ai/budget';
-import { agedTelemetry, frequencyOwner } from '../core/ai/context';
+import { agedTelemetry, frequencyOwner, ownerForKhz } from '../core/ai/context';
 import { AtcEngine } from '../core/atc/AtcEngine';
 import { ATC_TOOLS } from '../core/ai/tools/atc';
 import { spendTotals } from '../core/ai/ledger';
@@ -110,7 +110,16 @@ export class AiService {
       ...ctx,
       owner: () => {
         const o = frequencyOwner(ctx.nav(), ctx.telemetry()).owner;
-        return o ? { facilityKey: o.facilityKey, name: o.name } : null;
+        return o
+          ? { facilityKey: o.facilityKey, name: o.name, role: o.role, airport: o.airport }
+          : null;
+      },
+      ownerOf: (khz, near) => {
+        const nav = ctx.nav();
+        const o = nav ? ownerForKhz(nav, khz, near) : null;
+        return o
+          ? { facilityKey: o.facilityKey, name: o.name, role: o.role, airport: o.airport }
+          : null;
       },
     });
     deps.flightPlans.changed.on(() => this.resetAtc());

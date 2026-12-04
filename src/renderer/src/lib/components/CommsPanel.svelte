@@ -237,6 +237,14 @@
               <dt class="text-dim">departure</dt>
               <dd>{(a.departureFreqKhz / 1000).toFixed(3)}</dd>
             {/if}
+            {#if a.runway}
+              <dt class="text-dim">runway</dt>
+              <dd>{a.runway}</dd>
+            {/if}
+            {#if a.contact}
+              <dt class="text-dim">contact</dt>
+              <dd class="text-warn">{a.contact.name} {(a.contact.khz / 1000).toFixed(3)}</dd>
+            {/if}
             {#if a.directTo}
               <dt class="text-dim">direct</dt>
               <dd>{a.directTo}</dd>

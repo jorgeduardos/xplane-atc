@@ -129,3 +129,84 @@ export function spokenAirportName(name: string): string {
   while (words.length > 1 && words[words.length - 1] === 'Airport') words.pop();
   return words.join(' ');
 }
+
+/** Runway: "17R" → "one seven right", "09" → "niner", "36C" → "three six center". */
+export function spokenRunway(ident: string): string {
+  const m = /^0?(\d{1,2})([LRC]?)$/.exec(ident.trim().toUpperCase());
+  if (!m) return digits(ident);
+  const side = { L: ' left', R: ' right', C: ' center', '': '' }[m[2] as 'L' | 'R' | 'C' | ''];
+  return `${digits(m[1]!)}${side}`;
+}
+
+/** Wind (magnetic, knots): "wind one six zero at eight"; calm below 3 kt. */
+export function spokenWind(dirMagDeg: number, kt: number): string {
+  const k = Math.round(kt);
+  if (k < 3) return 'wind calm';
+  const d = Math.round(dirMagDeg / 10) * 10;
+  return `wind ${spokenHeading(d)} at ${digits(String(k))}`;
+}
+
+const ROLE_WORDS: Record<string, string> = {
+  TWR: 'Tower',
+  GND: 'Ground',
+  DEL: 'Clearance',
+  CLNC: 'Clearance',
+  CD: 'Clearance',
+  APP: 'Approach',
+  DEP: 'Departure',
+  CTR: 'Center',
+  CTAF: 'Traffic',
+  UNICOM: 'Unicom',
+  TOWER: 'Tower',
+  GROUND: 'Ground',
+  CLEARANCE: 'Clearance',
+  DELIVERY: 'Delivery',
+  APPROACH: 'Approach',
+  DEPARTURE: 'Departure',
+  CENTER: 'Center',
+};
+
+/**
+ * Spoken facility name. atc.dat names carry no role ("HOUSTON", role tracon);
+ * apt.dat names usually do ("HOOKS TWR", "HOUSTON APP/DEP"). `purpose` picks
+ * Departure or Approach for a TRACON or a combined APP/DEP frequency.
+ */
+export function spokenFacility(
+  name: string,
+  role: string,
+  purpose: 'departure' | 'approach' = 'approach',
+): string {
+  const pd = purpose === 'departure' ? 'Departure' : 'Approach';
+  const words = name
+    .toUpperCase()
+    .replace(/APP\/DEP|DEP\/APP/g, 'APPDEP')
+    .split(/\s+/)
+    .filter(Boolean);
+  let hasRole = false;
+  const out = words.map((w) => {
+    if (w === 'APPDEP') {
+      hasRole = true;
+      return pd;
+    }
+    const r = ROLE_WORDS[w];
+    if (r) {
+      hasRole = true;
+      return r;
+    }
+    return w.length <= 1 ? w : w[0] + w.slice(1).toLowerCase();
+  });
+  if (!hasRole) {
+    const suffix: Record<string, string> = {
+      tracon: pd,
+      approach: pd,
+      departure: pd,
+      ctr: 'Center',
+      twr: 'Tower',
+      tower: 'Tower',
+      ground: 'Ground',
+      delivery: 'Clearance',
+    };
+    if (suffix[role]) out.push(suffix[role]);
+  }
+  return out.join(' ');
+}

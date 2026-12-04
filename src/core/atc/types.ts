@@ -14,12 +14,22 @@ export type Slot =
   | { kind: 'squawk'; code: string }
   | { kind: 'frequency'; khz: number; facility: string }
   | { kind: 'fix'; ident: string }
-  | { kind: 'airport'; icao: string; spoken: string };
+  | { kind: 'airport'; icao: string; spoken: string }
+  | { kind: 'runway'; airport: string; ident: string }
+  /** Facility the pilot must contact, with the spoken name. */
+  | { kind: 'contact'; facilityKey: string; spoken: string };
 
-export type ClearanceKind = 'ifr_clearance' | 'altitude' | 'direct';
+export type ClearanceKind =
+  'ifr_clearance' | 'altitude' | 'direct' | 'frequency' | 'takeoff' | 'landing';
 
 export type ClearanceStatus =
-  'transmitted' | 'read_back_ok' | 'read_back_incorrect' | 'superseded' | 'cancelled';
+  | 'transmitted'
+  | 'read_back_ok'
+  | 'read_back_incorrect'
+  /** Frequency change: the pilot checked in with the new facility. */
+  | 'complied'
+  | 'superseded'
+  | 'cancelled';
 
 /** Readback slots the model extracts from what the pilot said (OPENAI_INTEGRATION §5). */
 export interface ReadbackSlots {
@@ -27,6 +37,7 @@ export interface ReadbackSlots {
   squawk: string | null;
   frequencyKhz: number | null;
   fix: string | null;
+  runway: string | null;
 }
 
 export type ReadbackResult =
@@ -39,7 +50,11 @@ export type ReadbackResult =
 
 export interface IssuedBy {
   facilityKey: string;
+  /** Name as navdata gives it ("HOUSTON", "HOOKS TWR"). */
   name: string;
+  /** atc.dat role or apt.dat frequency kind; absent in older callers/tests. */
+  role?: string;
+  airport?: string | null;
 }
 
 export interface Clearance {
@@ -67,6 +82,8 @@ export interface AtcWorld {
   nav(): NavDataRepository | null;
   /** Facility answering on the pilot's transmit frequency, or null. */
   owner(): IssuedBy | null;
+  /** Facility that would answer on `khz` near a point (same rule as owner()). */
+  ownerOf(khz: number, near: { lat: number; lon: number }): IssuedBy | null;
 }
 
 /** Engine-authored transmission for the AiSession scheduler. */

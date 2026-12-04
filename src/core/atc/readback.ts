@@ -7,6 +7,13 @@ import type { ReadbackResult, ReadbackSlots, Slot } from './types';
 /** Half a 25 kHz channel: 119.7 heard for 119.700 matches, 119.75 does not. */
 const FREQ_TOLERANCE_KHZ = 3;
 
+/** "17 R", "17r", "017R" → "17R"; "09" → "9". */
+const normRunway = (r: string): string =>
+  r
+    .toUpperCase()
+    .replace(/\s+/g, '')
+    .replace(/^0+(?=\d)/, '');
+
 function heardFor(slot: Slot, heard: ReadbackSlots): string | number | null {
   switch (slot.kind) {
     case 'altitude':
@@ -17,8 +24,11 @@ function heardFor(slot: Slot, heard: ReadbackSlots): string | number | null {
       return heard.frequencyKhz;
     case 'fix':
       return heard.fix;
+    case 'runway':
+      return heard.runway;
     case 'airport':
-      return null; // clearance limit is not a required readback item here
+    case 'contact':
+      return null; // limit and facility name are not compared
   }
 }
 
@@ -32,7 +42,10 @@ function matches(slot: Slot, v: string | number): boolean {
       return typeof v === 'number' && Math.abs(v - slot.khz) <= FREQ_TOLERANCE_KHZ;
     case 'fix':
       return String(v).toUpperCase() === slot.ident;
+    case 'runway':
+      return normRunway(String(v)) === normRunway(slot.ident);
     case 'airport':
+    case 'contact':
       return true;
   }
 }

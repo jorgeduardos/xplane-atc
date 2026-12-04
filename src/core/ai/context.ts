@@ -26,18 +26,48 @@ export function agedTelemetry(
 }
 
 export interface FrequencyOwner {
-  /** Spoken facility name, e.g. "SYNTH APP" or "KDWH tower". */
+  /** Facility name as navdata gives it, e.g. "HOUSTON" or "HOOKS TWR". */
   name: string;
   kind: 'facility' | 'airport';
+  /** atc.dat role (tracon/ctr/twr) or apt.dat frequency kind (tower/ground/...). */
   role: string;
+  /** Airport the facility serves, when known. */
+  airport: string | null;
   facilityKey: string;
 }
 
 /**
- * Who answers on the pilot's transmit frequency: an atc.dat facility using it
- * (nearest within 150 nm), else an apt.dat airport service within 30 nm, else
- * nobody (ATC stays silent).
+ * Who answers on a frequency near a point: an atc.dat facility using it
+ * (nearest within 150 nm), else an apt.dat airport service within 30 nm,
+ * else nobody.
  */
+export function ownerForKhz(
+  nav: NavDataRepository,
+  khz: number,
+  p: { lat: number; lon: number },
+): FrequencyOwner | null {
+  const f = nav.facilitiesByFrequency(khz, p, 150)[0];
+  if (f)
+    return {
+      name: f.facility.name,
+      kind: 'facility',
+      role: f.facility.role,
+      airport: f.facility.airportIcao,
+      facilityKey: f.facility.id,
+    };
+  const a = nav.airportFrequenciesByKhz(khz, p, 30)[0];
+  if (a)
+    return {
+      name: a.name,
+      kind: 'airport',
+      role: a.kind,
+      airport: a.airport,
+      facilityKey: `${a.airport}:${a.kind}`,
+    };
+  return null;
+}
+
+/** Owner of the pilot's transmit frequency at the aircraft (ATC stays silent if none). */
 export function frequencyOwner(
   nav: NavDataRepository | null,
   t: NormalizedTelemetry | null,
@@ -46,25 +76,7 @@ export function frequencyOwner(
   const tx = t.radios.txSelect === 'com2' ? t.radios.com2 : t.radios.com1;
   const khz = tx.activeKhz;
   if (khz === null || !nav) return { khz, owner: null };
-  const p = { lat: t.position.latDeg, lon: t.position.lonDeg };
-  const f = nav.facilitiesByFrequency(khz, p, 150)[0];
-  if (f)
-    return {
-      khz,
-      owner: {
-        name: f.facility.name,
-        kind: 'facility',
-        role: f.facility.role,
-        facilityKey: f.facility.id,
-      },
-    };
-  const a = nav.airportFrequenciesByKhz(khz, p, 30)[0];
-  if (a)
-    return {
-      khz,
-      owner: { name: a.name, kind: 'airport', role: a.kind, facilityKey: `${a.airport}:${a.kind}` },
-    };
-  return { khz, owner: null };
+  return { khz, owner: ownerForKhz(nav, khz, { lat: t.position.latDeg, lon: t.position.lonDeg }) };
 }
 
 export function freqTag(khz: number | null, owner: FrequencyOwner | null): string {

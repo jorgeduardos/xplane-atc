@@ -140,3 +140,14 @@ open basemap (e.g. Natural Earth) can be added later if wanted.
 - **Readback prompt:** "how do you read?" goes out only if the pilot has not transmitted at all within 20 s of a clearance. If the pilot spoke but the model never called `record_pilot_readback`, the clearance stays "transmitted" and no prompt is sent. This avoids false prompts caused by model omissions.
 - **Squawk allocation:** random discrete octal codes, first digit 1–6. Never 0000, 1200, 7500, 7600, 7700, 7777, or a code ending in 00.
 - **Clearances outlive AI reconnects** (owned by `AiService`, not the socket). They reset when the flight plan changes, or with the reset button.
+
+### D-021 Handoffs and frequency choice — Accepted (2026-12-03)
+- **Frequencies only from navdata ties to a place.** atc.dat lists every frequency a facility uses but not which sector each serves (installed data: Houston Center has 55, the Houston TRACON 7). A handoff names:
+  - (1) the departure frequency from the clearance (apt.dat DEP or APP/DEP row);
+  - (2) the destination's apt.dat approach frequency;
+  - (3) for a boundary, the facility's only frequency, or an APP/DEP frequency published by an airport within 40 nm that the facility also lists.
+  Otherwise there is no handoff and a note goes to the dev log.
+- **The facility key comes from the same rule as "who answers on this frequency"** (`ownerForKhz`), so check-in detection is exact: the pilot is checked in when they transmit on a frequency whose owner is the handoff target.
+- **Check-in reply is engine-written** and given to the model in `[ATC STATE]`: "radar contact" only when airborne with fresh telemetry, altimeter from the sim's sea-level pressure.
+- **Takeoff/landing clearances** require the tower of that airport on frequency, and a runway that exists in navdata. Wind is given only on the ground (the sim reports wind at the aircraft, which is not surface wind when airborne).
+- **Geometry bug fixed** (found by the installed-data test): `pointInPolygon` unwrapped longitudes relative to the test point, so polygons on the far side of the globe could "contain" it (Kunming Center was the owner of 134.45 at Galveston). It now unwraps along the ring's own edges and tests the point at ±360°. This also affected Phase 3's frequency owner and the airspace queries.

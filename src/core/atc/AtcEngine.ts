@@ -1,12 +1,24 @@
 import { GROUND_PHASES } from '../events/types';
-import { distanceNm } from '../geo/geo';
-import { spokenAirportName, spokenCallsign, spokenSquawk, spokenAltitude } from './phraseology';
+import { destination, distanceNm, type LatLon } from '../geo/geo';
+import { airportFrequency, facilityFrequencyNear } from './handoffs';
+import {
+  spokenAirportName,
+  spokenAltimeter,
+  spokenAltitude,
+  spokenCallsign,
+  spokenFacility,
+  spokenSquawk,
+  spokenWind,
+} from './phraseology';
 import { evaluateReadback } from './readback';
 import {
   renderAltitude,
+  renderContact,
   renderDirect,
   renderIfrClearance,
+  renderLanding,
   renderReadbackReply,
+  renderTakeoff,
   slotText,
 } from './render';
 import { allocateSquawk } from './squawk';
@@ -37,8 +49,23 @@ export const READBACK_PROMPT_AFTER_MS = 20_000;
 export const AT_AIRPORT_NM = 3;
 /** Highest altitude the engine assigns in feet (flight levels come later). */
 export const MAX_ASSIGNED_FT = 17_900;
+/** Tower → departure handoff: this high above the ground for this long (ATC_ENGINE §9). */
+export const DEPARTURE_HANDOFF_AGL_FT = 400;
+export const DEPARTURE_HANDOFF_DWELL_MS = 10_000;
+/** Approach handoff when within this distance of the destination. */
+export const ARRIVAL_HANDOFF_NM = 30;
+/** Facility boundary lookahead. */
+export const BOUNDARY_LOOKAHEAD_NM = 10;
+/** Landing clearance only this close to the destination. */
+export const LANDING_CLEARANCE_NM = 15;
+/** After landing, hand to ground below this speed. */
+export const GROUND_HANDOFF_KT = 30;
 const PENDING_READBACK_MS = 5 * 60_000;
 const TASK_TTL_MS = 30_000;
+const HANDOFF_TTL_MS = 90_000;
+
+const TOWER_ROLES = new Set(['twr', 'tower']);
+const RADAR_ROLES = new Set(['tracon', 'ctr', 'approach', 'departure']);
 
 /**
  * Deterministic owner of ATC state (ATC_ENGINE §1-5, Phase 4 part 1): IFR
@@ -59,6 +86,11 @@ export class AtcEngine {
   };
   private sq = { code: null as string | null, since: null as number | null, lastCallMs: -Infinity };
   private readonly prompted = new Set<string>();
+  /** Handoffs already decided (issued or found impossible), once per flight. */
+  private readonly handoffs = new Set<string>();
+  private aglSince: number | null = null;
+  /** Why the engine did not do something it normally would (dev panel). */
+  readonly notes: string[] = [];
 
   constructor(
     private readonly world: AtcWorld,
@@ -69,6 +101,9 @@ export class AtcEngine {
     this.clearances = [];
     this.worked = null;
     this.prompted.clear();
+    this.handoffs.clear();
+    this.aglSince = null;
+    this.notes.length = 0;
     this.alt = { forFt: null, reached: false, since: null, lastCallMs: -Infinity };
     this.sq = { code: null, since: null, lastCallMs: -Infinity };
   }
@@ -258,6 +293,91 @@ export class AtcEngine {
     };
   }
 
+  /** Takeoff clearance from the departure airport's tower (ATC_ENGINE §3 phase rule). */
+  clearTakeoff(): IssueOutcome {
+    const again = this.live('takeoff');
+    if (again) return this.reissue(again);
+    const reasons: string[] = [];
+    const plan = this.world.plan();
+    const t = this.world.telemetry();
+    const nav = this.world.nav();
+    const owner = this.world.owner();
+    const { phase, snapshot } = this.world.flight();
+    const ifr = this.ifr();
+    if (!plan) reasons.push('no flight plan is filed');
+    if (!ifr) reasons.push('no IFR clearance has been issued');
+    else if (ifr.status !== 'read_back_ok')
+      reasons.push('the IFR clearance has not been read back correctly');
+    if (!t || t.quality.stale) reasons.push('no current telemetry for the aircraft');
+    else if (!t.state.onGround || (phase !== null && !GROUND_PHASES.has(phase)))
+      reasons.push('the aircraft is not on the ground');
+    if (plan && !this.isTower(owner, plan.departure))
+      reasons.push(`takeoff clearance comes from the ${plan.departure} tower frequency`);
+    if (reasons.length || !plan || !t || !nav || !owner) return this.reject(reasons);
+    const onRwy = snapshot?.runway?.airport === plan.departure ? snapshot.runway.alignedEnd : null;
+    const ident = onRwy ?? plan.departureRunway;
+    if (!ident)
+      return this.reject(['no departure runway: line up on a runway or file one in the plan']);
+    if (!this.runwayExists(plan.departure, ident))
+      return this.reject([`runway ${ident} is not in navdata for ${plan.departure}`]);
+    const runway: Extract<Slot, { kind: 'runway' }> = {
+      kind: 'runway',
+      airport: plan.departure,
+      ident,
+    };
+    const say = renderTakeoff(plan.callsign, runway, this.surfaceWind());
+    return {
+      ok: true,
+      clearance: this.add('takeoff', owner, { runway }, ['runway'], say, []),
+      reissued: false,
+    };
+  }
+
+  /** Landing clearance from the destination tower, within LANDING_CLEARANCE_NM. */
+  clearLanding(): IssueOutcome {
+    const again = this.live('landing');
+    if (again) return this.reissue(again);
+    const reasons: string[] = [];
+    const plan = this.world.plan();
+    const t = this.world.telemetry();
+    const nav = this.world.nav();
+    const owner = this.world.owner();
+    const { phase } = this.world.flight();
+    if (!plan) reasons.push('no flight plan is filed');
+    if (!this.ifr()) reasons.push('no IFR clearance has been issued');
+    if (!t || t.quality.stale) reasons.push('no current telemetry for the aircraft');
+    if (phase === null || GROUND_PHASES.has(phase)) reasons.push('the aircraft is not airborne');
+    if (plan && !this.isTower(owner, plan.destination))
+      reasons.push(`landing clearance comes from the ${plan.destination} tower frequency`);
+    if (reasons.length || !plan || !t || !nav || !owner) return this.reject(reasons);
+    const dest = nav.airport(plan.destination);
+    if (!dest) return this.reject([`destination ${plan.destination} is not in navdata`]);
+    const d = distanceNm({ lat: t.position.latDeg, lon: t.position.lonDeg }, dest);
+    if (d > LANDING_CLEARANCE_NM)
+      return this.reject([
+        `the aircraft is ${Math.round(d)} nm out; landing clearance within ${LANDING_CLEARANCE_NM} nm`,
+      ]);
+    const fromApproach = plan.approach
+      ? (/(\d{1,2}[LRC]?)$/.exec(plan.approach.ident)?.[1] ?? null)
+      : null;
+    const ident = plan.arrivalRunway ?? fromApproach;
+    if (!ident) return this.reject(['no arrival runway in the flight plan']);
+    if (!this.runwayExists(plan.destination, ident))
+      return this.reject([`runway ${ident} is not in navdata for ${plan.destination}`]);
+    const runway: Extract<Slot, { kind: 'runway' }> = {
+      kind: 'runway',
+      airport: plan.destination,
+      ident,
+    };
+    // Wind at the aircraft is not surface wind: omitted until airport weather exists.
+    const say = renderLanding(plan.callsign, runway, null);
+    return {
+      ok: true,
+      clearance: this.add('landing', owner, { runway }, ['runway'], say, []),
+      reissued: false,
+    };
+  }
+
   /**
    * Evaluates the pilot's readback of the most recent clearance that is
    * waiting for one. Returns what ATC should say (null = no reply needed).
@@ -306,6 +426,12 @@ export class AtcEngine {
       directTo:
         direct && !this.passed(direct) ? (direct.slots['fix'] as { ident: string }).ident : null,
       departureFreqKhz: dep?.kind === 'frequency' ? dep.khz : null,
+      contact: this.pendingHandoff()?.view ?? null,
+      runway:
+        (
+          (this.live('landing') ?? this.live('takeoff'))?.slots['runway'] as
+            { ident: string } | undefined
+        )?.ident ?? null,
     };
   }
 
@@ -328,6 +454,22 @@ export class AtcEngine {
       (pending.status === 'transmitted' || pending.status === 'read_back_incorrect')
     )
       parts.push(`awaiting readback of ${pending.kind}`);
+    const tk = this.live('takeoff');
+    const ld = this.live('landing');
+    if (ld) parts.push(`cleared to land runway ${slotText(ld.slots['runway']!)}`);
+    else if (tk) parts.push(`cleared for takeoff runway ${slotText(tk.slots['runway']!)}`);
+    const h = this.pendingHandoff();
+    const owner = this.world.owner();
+    if (h && owner) {
+      if (owner.facilityKey === h.contact.facilityKey)
+        parts.push(
+          `the pilot was handed off to you; on check-in reply exactly: "${this.checkInReply(h)}"`,
+        );
+      else if (owner.facilityKey === h.clearance.issuedBy.facilityKey)
+        parts.push(
+          `you handed this aircraft to ${h.contact.spoken}; if it calls you, reply: "${h.clearance.say}"`,
+        );
+    }
     return `[ATC STATE] ${parts.join(' · ')}`;
   }
 
@@ -336,7 +478,10 @@ export class AtcEngine {
   notePilotTransmission(): void {
     this.lastPilotTxMs = this.world.nowMs();
     const o = this.world.owner();
-    if (o) this.worked = o;
+    if (!o) return;
+    this.worked = o;
+    const h = this.pendingHandoff();
+    if (h && h.contact.facilityKey === o.facilityKey) h.clearance.status = 'complied';
   }
 
   /** Call ~1 Hz. Returns transmissions for the scheduler (ATC_ENGINE §9). */
@@ -360,6 +505,8 @@ export class AtcEngine {
       this.prompted.add(last.id);
       out.push(this.task('readback_prompt', last.issuedBy, `${cs}, how do you read?`, now, true));
     }
+
+    out.push(...this.handoffTasks(now));
 
     const t = this.world.telemetry();
     const phase = this.world.flight().phase;
@@ -440,6 +587,217 @@ export class AtcEngine {
   }
 
   // ---- internals ----------------------------------------------------------------
+
+  // ---- handoffs (ATC_ENGINE §7, §9; frequency choice in handoffs.ts, D-021) ----
+
+  private handoffTasks(now: number): AtcTaskDraft[] {
+    const plan = this.world.plan();
+    const nav = this.world.nav();
+    const t = this.world.telemetry();
+    const owner = this.world.owner();
+    const ifr = this.ifr();
+    if (!plan || !nav || !t || t.quality.stale || t.quality.paused || !owner || !ifr) {
+      this.aglSince = null;
+      return [];
+    }
+    const { phase, snapshot } = this.world.flight();
+    const airborne = phase !== null && !GROUND_PHASES.has(phase);
+    const pos: LatLon = { lat: t.position.latDeg, lon: t.position.lonDeg };
+    const dest = nav.airport(plan.destination);
+    const distDest = dest ? distanceNm(pos, dest) : null;
+
+    // 1. Tower → departure after takeoff.
+    if (airborne && !this.handoffs.has('departure') && this.isTower(owner, plan.departure)) {
+      const agl = t.position.altAglFt;
+      if (agl !== null && agl >= DEPARTURE_HANDOFF_AGL_FT) {
+        this.aglSince ??= now;
+        if (now - this.aglSince >= DEPARTURE_HANDOFF_DWELL_MS) {
+          this.handoffs.add('departure');
+          const dep = ifr.slots['departure'];
+          if (dep?.kind === 'frequency')
+            return this.handoff(owner, dep.khz, pos, 'departure', now, 'handoff.departure');
+          this.note('no departure frequency in the clearance; no departure handoff');
+        }
+      } else this.aglSince = null;
+    }
+
+    // 2. Approach frequency of the destination, inside ARRIVAL_HANDOFF_NM.
+    if (
+      airborne &&
+      dest &&
+      distDest !== null &&
+      distDest <= ARRIVAL_HANDOFF_NM &&
+      RADAR_ROLES.has(owner.role ?? '') &&
+      !this.handoffs.has('arrival')
+    ) {
+      this.handoffs.add('arrival');
+      const f = airportFrequency(nav, dest.icao, ['approach', 'departure']);
+      const tx = t.radios.txSelect === 'com2' ? t.radios.com2.activeKhz : t.radios.com1.activeKhz;
+      if (!f) this.note(`no approach frequency for ${dest.icao} in navdata; no arrival handoff`);
+      else if (f.khz !== tx)
+        return this.handoff(owner, f.khz, dest, 'approach', now, 'handoff.arrival');
+    }
+
+    // 3. Facility boundary ahead (TRACON/center polygons from atc.dat).
+    if (
+      airborne &&
+      RADAR_ROLES.has(owner.role ?? '') &&
+      (distDest === null || distDest > ARRIVAL_HANDOFF_NM)
+    ) {
+      const alt = t.position.altIndicatedFt ?? t.position.altMslTrueFt;
+      const track = snapshot?.trackTrueDeg ?? t.motion.trackTrueDeg;
+      const ahead = track === null ? null : destination(pos, track, BOUNDARY_LOOKAHEAD_NM);
+      const hits = !ahead
+        ? []
+        : nav
+            .facilitiesAt(ahead, alt)
+            .filter((h) => h.facility.role === 'tracon' || h.facility.role === 'ctr');
+      const next = hits[0]?.facility;
+      if (
+        next &&
+        !hits.some((h) => h.facility.id === owner.facilityKey) &&
+        !this.handoffs.has(`boundary:${next.id}`)
+      ) {
+        this.handoffs.add(`boundary:${next.id}`);
+        const khz = facilityFrequencyNear(nav, next, ahead!);
+        if (khz === null)
+          this.note(
+            `no frequency for ${next.name} (${next.role}) tied to this area in navdata; no handoff`,
+          );
+        else return this.handoff(owner, khz, ahead!, 'approach', now, 'handoff.boundary');
+      }
+    }
+
+    // 4. Landed at the destination: tower → ground.
+    if (
+      !airborne &&
+      dest &&
+      distDest !== null &&
+      distDest < 5 &&
+      t.motion.gsKt < GROUND_HANDOFF_KT &&
+      this.live('landing') &&
+      this.isTower(owner, plan.destination) &&
+      !this.handoffs.has('ground')
+    ) {
+      this.handoffs.add('ground');
+      const f = airportFrequency(nav, dest.icao, ['ground']);
+      if (!f) this.note(`no ground frequency for ${dest.icao} in navdata; no ground handoff`);
+      else return this.handoff(owner, f.khz, dest, 'approach', now, 'handoff.ground');
+    }
+    return [];
+  }
+
+  private handoff(
+    from: IssuedBy,
+    khz: number,
+    near: LatLon,
+    purpose: 'departure' | 'approach',
+    now: number,
+    reason: string,
+  ): AtcTaskDraft[] {
+    const plan = this.world.plan()!;
+    const to = this.world.ownerOf(khz, near);
+    if (!to) {
+      this.note(
+        `no facility answers on ${(khz / 1000).toFixed(3)} near the handoff point; no handoff`,
+      );
+      return [];
+    }
+    const contact: Extract<Slot, { kind: 'contact' }> = {
+      kind: 'contact',
+      facilityKey: to.facilityKey,
+      spoken: spokenFacility(to.name, to.role ?? '', purpose),
+    };
+    const frequency: Extract<Slot, { kind: 'frequency' }> = {
+      kind: 'frequency',
+      khz,
+      facility: to.name,
+    };
+    for (const c of this.clearances)
+      if (c.kind === 'frequency' && c.status !== 'complied' && c.status !== 'cancelled')
+        c.status = 'superseded';
+    const say = renderContact(plan.callsign, contact, frequency);
+    const c = this.add('frequency', from, { contact, frequency }, ['frequency'], say, []);
+    this.worked = from; // add() set it; the pilot is still with `from` until check-in
+    return [{ ...this.task(reason, from, say, now, true), expiresAtMs: now + HANDOFF_TTL_MS }];
+  }
+
+  private pendingHandoff(): {
+    clearance: Clearance;
+    contact: Extract<Slot, { kind: 'contact' }>;
+    view: { name: string; khz: number };
+  } | null {
+    const c = [...this.clearances].reverse().find((x) => x.kind === 'frequency');
+    if (!c || c.status === 'complied' || c.status === 'superseded' || c.status === 'cancelled')
+      return null;
+    const contact = c.slots['contact'];
+    const f = c.slots['frequency'];
+    if (contact?.kind !== 'contact' || f?.kind !== 'frequency') return null;
+    return { clearance: c, contact, view: { name: contact.spoken, khz: f.khz } };
+  }
+
+  /** What the new facility says on check-in: "<cs>, Houston Approach, radar contact, altimeter …". */
+  private checkInReply(h: { contact: Extract<Slot, { kind: 'contact' }> }): string {
+    const plan = this.world.plan();
+    const t = this.world.telemetry();
+    const cs = plan ? spokenCallsign(plan.callsign) : 'Aircraft calling';
+    const phase = this.world.flight().phase;
+    const airborne = phase !== null && !GROUND_PHASES.has(phase);
+    const parts = [cs, h.contact.spoken];
+    if (airborne && t && !t.quality.stale) {
+      parts.push('radar contact');
+      const qnh = t.environment.qnhInHg;
+      if (qnh !== null) parts.push(`altimeter ${spokenAltimeter(qnh)}`);
+    }
+    return `${parts.join(', ')}.`;
+  }
+
+  private isTower(o: IssuedBy | null, airport: string): boolean {
+    return !!o && TOWER_ROLES.has(o.role ?? '') && o.airport === airport;
+  }
+
+  private runwayExists(airport: string, ident: string): boolean {
+    const nav = this.world.nav();
+    const want = ident.toUpperCase().replace(/^0+(?=\d)/, '');
+    return !!nav
+      ?.runways(airport)
+      .some((r) => r.ends.some((e) => e.ident.replace(/^0+(?=\d)/, '') === want));
+  }
+
+  /** Surface wind (magnetic) from the sim, for takeoff on the ground; null if unknown. */
+  private surfaceWind(): string | null {
+    const t = this.world.telemetry();
+    const e = t?.environment;
+    const mv = t?.motion.magVarDeg;
+    if (
+      !t ||
+      !t.state.onGround ||
+      !e ||
+      e.windDirTrueDeg === null ||
+      e.windKt === null ||
+      mv === null ||
+      mv === undefined
+    )
+      return null;
+    return spokenWind(e.windDirTrueDeg - mv, e.windKt);
+  }
+
+  private live(kind: Clearance['kind']): Clearance | undefined {
+    return [...this.clearances]
+      .reverse()
+      .find((c) => c.kind === kind && c.status !== 'superseded' && c.status !== 'cancelled');
+  }
+
+  private reissue(c: Clearance): IssueOutcome {
+    c.status = 'transmitted';
+    c.issuedAtMs = this.world.nowMs();
+    return { ok: true, clearance: c, reissued: true };
+  }
+
+  private note(msg: string): void {
+    this.notes.push(msg);
+    if (this.notes.length > 50) this.notes.shift();
+  }
 
   private ifr(): Clearance | undefined {
     return this.clearances.find((c) => c.kind === 'ifr_clearance' && c.status !== 'cancelled');

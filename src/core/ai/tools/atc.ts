@@ -136,6 +136,28 @@ export const ATC_TOOLS: ToolSpec[] = [
     },
   }),
   spec({
+    name: 'clear_for_takeoff',
+    class: 'mutation',
+    description:
+      'Tower only: clear the aircraft for takeoff when it reports ready for departure. The engine checks the runway, the IFR clearance and the frequency, and returns the words to say.',
+    args: NoArgs,
+    run: (_a, ctx) => {
+      const e = engine(ctx);
+      return e ? outcome(ctx, e.clearTakeoff()) : unavailable(ctx);
+    },
+  }),
+  spec({
+    name: 'clear_to_land',
+    class: 'mutation',
+    description:
+      'Destination tower only: clear the aircraft to land when it checks in inbound or on final. The engine checks the runway and distance, and returns the words to say.',
+    args: NoArgs,
+    run: (_a, ctx) => {
+      const e = engine(ctx);
+      return e ? outcome(ctx, e.clearLanding()) : unavailable(ctx);
+    },
+  }),
+  spec({
     name: 'record_pilot_readback',
     class: 'mutation',
     description:
@@ -148,24 +170,39 @@ export const ATC_TOOLS: ToolSpec[] = [
           .min(0)
           .max(60000)
           .nullable()
+          .optional()
           .describe('Altitude the pilot read back, feet'),
         squawk: z
           .string()
           .regex(/^[0-9]{4}$/, 'squawk: 4 digits')
           .nullable()
+          .optional()
           .describe('Squawk code the pilot read back, 4 digits'),
         frequency_mhz: z
           .number()
           .min(118)
           .max(137)
           .nullable()
+          .optional()
           .describe('Frequency the pilot read back, MHz'),
         fix: z
           .string()
           .regex(/^[A-Za-z0-9]{2,7}$/)
           .nullable()
+          .optional()
           .describe('Waypoint the pilot read back'),
-        transcript: z.string().max(300).nullable().describe('What the pilot said, briefly'),
+        runway: z
+          .string()
+          .regex(/^[0-9]{1,2}\s?[LRClrc]?$/, 'runway: e.g. 17R')
+          .nullable()
+          .optional()
+          .describe('Runway the pilot read back, e.g. 17R'),
+        transcript: z
+          .string()
+          .max(300)
+          .nullable()
+          .optional()
+          .describe('What the pilot said, briefly'),
       })
       .strict(),
     run: (a, ctx) => {
@@ -173,12 +210,13 @@ export const ATC_TOOLS: ToolSpec[] = [
       if (!e) return unavailable(ctx);
       const r = e.recordReadback(
         {
-          altitudeFt: a.altitude_ft,
-          squawk: a.squawk,
-          frequencyKhz: a.frequency_mhz === null ? null : Math.round(a.frequency_mhz * 1000),
-          fix: a.fix,
+          altitudeFt: a.altitude_ft ?? null,
+          squawk: a.squawk ?? null,
+          frequencyKhz: a.frequency_mhz == null ? null : Math.round(a.frequency_mhz * 1000),
+          fix: a.fix ?? null,
+          runway: a.runway ?? null,
         },
-        a.transcript,
+        a.transcript ?? null,
       );
       if (!r)
         return {

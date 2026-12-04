@@ -2,6 +2,9 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ownerForKhz } from '../../src/core/ai/context';
+import { airportFrequency, facilityFrequencyNear } from '../../src/core/atc/handoffs';
+import { spokenFacility } from '../../src/core/atc/phraseology';
 import { distanceNm } from '../../src/core/geo/geo';
 import { openNavDb } from '../../src/core/navdata/db';
 import { importNavData } from '../../src/core/navdata/importer';
@@ -127,6 +130,23 @@ describe.skipIf(!enabled)('installed X-Plane navdata: test scenario (ATC_ENGINE 
     const above = repo.facilitiesAt(a, 3000).map((h) => h.facility);
     expect(above.find((f) => f.role === 'tracon')?.frequenciesKhz).toContain(119700);
     expect(repo.airspacesAt(a, 1000, a.elevationFt).map((s) => s.cls)).toContain('D');
+  });
+
+  it('handoff targets (Phase 4 part 2): departure 119.7 and KGLS approach 134.45', () => {
+    const dwh = repo.airport('KDWH')!;
+    const gls = repo.airport('KGLS')!;
+    const dep = ownerForKhz(repo, 119700, dwh)!;
+    expect(dep).toMatchObject({ kind: 'facility', role: 'tracon', name: 'HOUSTON' });
+    expect(spokenFacility(dep.name, dep.role, 'departure')).toBe('Houston Departure');
+    const app = airportFrequency(repo, 'KGLS', ['approach', 'departure'])!;
+    expect(app.khz).toBe(134450);
+    const appOwner = ownerForKhz(repo, app.khz, gls)!;
+    expect(appOwner).toMatchObject({ kind: 'airport', airport: 'KGLS', role: 'approach' });
+    expect(spokenFacility(appOwner.name, appOwner.role)).toBe('Houston Approach');
+    const tracon = repo.facilitiesAt(dwh, 3000).find((h) => h.facility.role === 'tracon')!.facility;
+    expect(facilityFrequencyNear(repo, tracon, dwh)).toBe(119700);
+    const gnd = airportFrequency(repo, 'KGLS', ['ground'])!;
+    expect(gnd.khz).toBe(118625);
   });
 });
 

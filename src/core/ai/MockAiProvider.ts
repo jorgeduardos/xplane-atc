@@ -85,7 +85,7 @@ export class MockAiProvider implements AiProvider {
     if (!clean) return 'too_short';
     this.emit('pilot', clean, ctx.facility);
     if (!ctx.respond) return 'note_only';
-    const reply = this.answer(clean);
+    const reply = this.answer(clean, ctx.items);
     if (reply) this.emit('atc', reply, ctx.facility); // empty: correct readback, no reply needed
     return 'sent';
   }
@@ -124,9 +124,16 @@ export class MockAiProvider implements AiProvider {
     return r.ok && typeof r.data?.say === 'string' ? r.data.say : `${cs}, unable.`;
   }
 
-  private answer(text: string): string {
+  private answer(text: string, items: string[] = []): string {
     const cs = this.callsign();
     const t = text.toUpperCase();
+    if (/READY FOR (?:DEPARTURE|TAKEOFF)|READY TO GO/.test(t))
+      return this.spoken(this.tool('clear_for_takeoff'), cs);
+    if (
+      /\b(?:FULL STOP|LANDING|INBOUND|ON FINAL|CLEARED TO LAND)\b/.test(t) &&
+      !/\bRUNWAY\s+\d/.test(t)
+    )
+      return this.spoken(this.tool('clear_to_land'), cs);
     if (/\bCLEARANCE\b|READY TO COPY|\bIFR TO\b/.test(t))
       return this.spoken(this.tool('issue_ifr_clearance'), cs);
     const direct = /\bREQUEST(?:ING)? DIRECT\s+([A-Z0-9]{2,7})\b/.exec(t);
@@ -151,6 +158,14 @@ export class MockAiProvider implements AiProvider {
         w.data.bearing_mag_deg === null ? '' : `, bearing ${spokenHeading(w.data.bearing_mag_deg)}`;
       return `${cs}, ${w.data.ident} ${spokenMiles(w.data.distance_nm)}${brg}.`;
     }
+    // Check-in after a handoff: the engine put the reply in [ATC STATE].
+    // Pilot still calling the facility that handed it off: repeat the handoff.
+    const repeat = items.map((i) => /if it calls you, reply: "([^"]+)"/.exec(i)?.[1]).find(Boolean);
+    if (repeat && !/\d{3}\.\d/.test(t)) return repeat;
+    const checkIn = items
+      .map((i) => /on check-in reply exactly: "([^"]+)"/.exec(i)?.[1])
+      .find(Boolean);
+    if (checkIn && !/\bSQUAWK\b|\bMAINTAIN\b|\d{3}\.\d/.test(t)) return checkIn;
     const rb = this.readback(t);
     if (rb) {
       const r = this.tool('record_pilot_readback', { ...rb, transcript: text.slice(0, 300) });
@@ -165,12 +180,14 @@ export class MockAiProvider implements AiProvider {
     const squawk = /\bSQUAWK\s+(\d{4})\b/.exec(t)?.[1];
     const freq = /\b(1[1-3]\d\.\d{1,3})\b/.exec(t)?.[1];
     const fix = /\bDIRECT\s+([A-Z0-9]{2,7})\b/.exec(t)?.[1];
-    if (!altitude && !squawk && !freq && !fix) return null;
+    const runway = /\bRUNWAY\s+(\d{1,2}[LRC]?)\b/.exec(t)?.[1];
+    if (!altitude && !squawk && !freq && !fix && !runway) return null;
     return {
       altitude_ft: altitude ? Number(altitude) : null,
       squawk: squawk ?? null,
       frequency_mhz: freq ? Number(freq) : null,
       fix: fix ?? null,
+      runway: runway ?? null,
     };
   }
 }

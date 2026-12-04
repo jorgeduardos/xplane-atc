@@ -177,30 +177,39 @@ export { angleDiffDeg, normalizeDeg };
 // ---- polygons --------------------------------------------------------------
 
 /**
- * Point-in-polygon (ray casting) on lat/lon. Polygons that cross the
- * antimeridian are handled by unwrapping longitudes relative to the point.
+ * Point-in-polygon (ray casting) on lat/lon. Antimeridian-safe: longitudes
+ * are unwrapped along the ring's own edges (each edge spans < 180°), and the
+ * point is tested at its longitude and ±360°. Unwrapping relative to the
+ * point instead (the old method) made rings on the far side of the globe
+ * straddle ±180° and "contain" the point, e.g. a Kunming center polygon
+ * containing Galveston (found by the Phase 4 installed-data test).
  */
 export function pointInPolygon(p: LatLon, ring: readonly LatLon[]): boolean {
-  let inside = false;
   const n = ring.length;
   if (n < 3) return false;
-  const unwrap = (lon: number): number => {
-    let d = lon - p.lon;
+  const xs = new Array<number>(n);
+  xs[0] = (ring[0] as LatLon).lon;
+  for (let k = 1; k < n; k++) {
+    let d = (ring[k] as LatLon).lon - (ring[k - 1] as LatLon).lon;
     if (d > 180) d -= 360;
     if (d < -180) d += 360;
-    return d;
-  };
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const a = ring[i] as LatLon;
-    const b = ring[j] as LatLon;
-    const ax = unwrap(a.lon);
-    const bx = unwrap(b.lon);
-    if (a.lat > p.lat !== b.lat > p.lat) {
-      const x = ax + ((p.lat - a.lat) / (b.lat - a.lat)) * (bx - ax);
-      if (x > 0) inside = !inside;
-    }
+    xs[k] = (xs[k - 1] as number) + d;
   }
-  return inside;
+  const test = (px: number): boolean => {
+    let inside = false;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const a = ring[i] as LatLon;
+      const b = ring[j] as LatLon;
+      if (a.lat > p.lat !== b.lat > p.lat) {
+        const ax = xs[i] as number;
+        const bx = xs[j] as number;
+        const x = ax + ((p.lat - a.lat) / (b.lat - a.lat)) * (bx - ax);
+        if (x > px) inside = !inside;
+      }
+    }
+    return inside;
+  };
+  return test(p.lon) || test(p.lon + 360) || test(p.lon - 360);
 }
 
 export interface BBox {

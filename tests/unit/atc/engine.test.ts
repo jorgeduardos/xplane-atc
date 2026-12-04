@@ -93,6 +93,7 @@ function world(): AtcWorld {
     plan: () => w.plan,
     nav: () => repo,
     owner: () => w.owner,
+    ownerOf: () => null,
   };
 }
 
@@ -166,6 +167,7 @@ describe('readback', () => {
     squawk: o.squawk ?? null,
     frequencyKhz: o.frequencyKhz ?? null,
     fix: null,
+    runway: null,
   });
 
   it('correct readback → "readback correct"', () => {

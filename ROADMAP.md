@@ -65,7 +65,9 @@ function calling.**
   - Altitudes below the filed cruise are refused: no MEA/MVA data to validate them. Descent comes with approach clearances (Phase 5).
   - Direct-to only to fixes ahead on the cleared route (off-route directs need MEA data).
   - No flight levels yet (≤ 17,900 ft). SIDs are spoken by identifier only.
-- ☐ **Part 2:** facility routing and handoffs (tower → departure after takeoff, departure → center/approach at boundaries, "contact … on …" with navdata frequencies), check-in handling, frequency-change compliance.
+- ☑ **Part 2:** takeoff clearance (departure tower, runway lined up on or filed, surface wind from the sim) and landing clearance (destination tower, within 15 nm, filed or approach runway). Handoffs as engine ControllerTasks: tower → departure (400 ft AGL + 10 s, clearance departure frequency), facility boundary 10 nm ahead (atc.dat TRACON/center polygons), destination approach inside 30 nm (apt.dat), tower → ground after landing. Check-in reply ("radar contact, altimeter …" from sim QNH) scripted in `[ATC STATE]`; the old facility repeats the handoff. Prompt `atc-v3`.
+  - Handoffs only name frequencies navdata ties to a place (D-021). Center sectors usually have none, so a center handoff can be skipped; the reason goes to the dev log.
+  - No approach → tower handoff yet (Phase 5, with approach clearances). Landing clearance has no wind (no airport weather source yet).
 - ☐ Transcript audit: compare what the model actually said with the clearance slots.
 - ☐ Global push-to-talk key (`uiohook-napi`, D-003 source 2).
 

@@ -140,7 +140,7 @@ describe('atc.dat', () => {
     p.line(l);
 
   it('parses facilities, polygons and merges CHAN/FREQ', () => {
-    expect(out.map((f) => f.name)).toEqual(['SYNTH TWR', 'SYNTH APP']);
+    expect(out.map((f) => f.name)).toEqual(['SYNTH TWR', 'SYNTH APP', 'SYNTH']);
     const twr = out[0]!;
     expect(twr).toMatchObject({
       role: 'twr',

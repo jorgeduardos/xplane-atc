@@ -1,5 +1,11 @@
-import { spokenAltitude, spokenCallsign, spokenFrequency, spokenSquawk } from './phraseology';
-import type { ReadbackResult, Slot } from './types';
+import {
+  spokenAltitude,
+  spokenCallsign,
+  spokenFrequency,
+  spokenRunway,
+  spokenSquawk,
+} from './phraseology';
+import type { Clearance, ReadbackResult, Slot } from './types';
 
 // Clearance phraseology (ATC_ENGINE §6). The engine renders every number; the
 // model is told to speak the text as given. FAA JO 7110.65 forms: clearance
@@ -19,6 +25,10 @@ export function spokenSlot(s: Slot): string {
       return s.ident;
     case 'airport':
       return s.spoken;
+    case 'runway':
+      return spokenRunway(s.ident);
+    case 'contact':
+      return s.spoken;
   }
 }
 
@@ -35,6 +45,10 @@ export function slotText(s: Slot): string {
       return s.ident;
     case 'airport':
       return s.icao;
+    case 'runway':
+      return s.ident;
+    case 'contact':
+      return s.spoken;
   }
 }
 
@@ -86,25 +100,33 @@ export function renderDirect(callsign: string, fix: Extract<Slot, { kind: 'fix' 
 }
 
 /** Correction phrase for one slot, e.g. "squawk four five two one". */
-export function correctionPhrase(name: string, s: Slot): string {
+export function correctionPhrase(name: string, s: Slot, all: Record<string, Slot> = {}): string {
   switch (s.kind) {
     case 'altitude':
       return `${name === 'expect' ? 'expect' : 'maintain'} ${spokenSlot(s)}`;
     case 'squawk':
       return `squawk ${spokenSlot(s)}`;
-    case 'frequency':
-      return `departure frequency ${spokenSlot(s)}`;
+    case 'frequency': {
+      const c = all['contact'];
+      return c?.kind === 'contact'
+        ? `contact ${c.spoken} ${spokenSlot(s)}`
+        : `departure frequency ${spokenSlot(s)}`;
+    }
     case 'fix':
       return `cleared direct ${s.ident}`;
     case 'airport':
       return `cleared to ${s.spoken} airport`;
+    case 'runway':
+      return `runway ${spokenSlot(s)}`;
+    case 'contact':
+      return `contact ${s.spoken}`;
   }
 }
 
 /** What ATC says after evaluating a readback; null means no reply is needed. */
 export function renderReadbackReply(
   callsign: string,
-  kind: 'ifr_clearance' | 'altitude' | 'direct',
+  kind: Clearance['kind'],
   result: ReadbackResult,
   slots: Record<string, Slot>,
 ): string | null {
@@ -112,7 +134,33 @@ export function renderReadbackReply(
   if (result.kind === 'correct')
     return kind === 'ifr_clearance' ? `${cs}, readback correct.` : null;
   const fix = [...result.wrong.map((w) => w.slot), ...result.missing]
-    .map((n) => (slots[n] ? correctionPhrase(n, slots[n]) : null))
+    .map((n) => (slots[n] ? correctionPhrase(n, slots[n], slots) : null))
     .filter((x): x is string => x !== null);
   return `${cs}, ${result.wrong.length ? 'negative, ' : ''}${fix.join(', ')}.`;
+}
+
+/** "November three one six three four, wind one six zero at eight, runway one seven right, cleared for takeoff." */
+export function renderTakeoff(
+  callsign: string,
+  runway: Extract<Slot, { kind: 'runway' }>,
+  wind: string | null,
+): string {
+  return `${spokenCallsign(callsign)}, ${wind ? `${wind}, ` : ''}runway ${spokenSlot(runway)}, cleared for takeoff.`;
+}
+
+export function renderLanding(
+  callsign: string,
+  runway: Extract<Slot, { kind: 'runway' }>,
+  wind: string | null,
+): string {
+  return `${spokenCallsign(callsign)}, ${wind ? `${wind}, ` : ''}runway ${spokenSlot(runway)}, cleared to land.`;
+}
+
+/** "November three one six three four, contact Houston Departure one one niner point seven." */
+export function renderContact(
+  callsign: string,
+  contact: Extract<Slot, { kind: 'contact' }>,
+  freq: Extract<Slot, { kind: 'frequency' }>,
+): string {
+  return `${spokenCallsign(callsign)}, contact ${contact.spoken} ${spokenSlot(freq)}.`;
 }

@@ -125,4 +125,27 @@ describe('point in polygon', () => {
     expect(pointInPolygon({ lat: 0, lon: -179.5 }, ring)).toBe(true);
     expect(pointInPolygon({ lat: 0, lon: 178 }, ring)).toBe(false);
   });
+  it('a wide polygon on the far side of the globe does not contain the point', () => {
+    // Regression: unwrapping relative to the point made this ring (spanning
+    // 80°E–110°E) straddle ±180° from a point near 95°W and "contain" it.
+    const ring = [
+      { lat: 21, lon: 82 },
+      { lat: 36, lon: 82 },
+      { lat: 36, lon: 109 },
+      { lat: 21, lon: 109 },
+    ];
+    expect(pointInPolygon({ lat: 29.3, lon: -94.9 }, ring)).toBe(false);
+    expect(pointInPolygon({ lat: 29.3, lon: 95 }, ring)).toBe(true);
+  });
+  it('a ring that crosses the antimeridian with a point given on either side', () => {
+    const ring = [
+      { lat: 50, lon: 170 },
+      { lat: 50, lon: -170 },
+      { lat: 60, lon: -170 },
+      { lat: 60, lon: 170 },
+    ];
+    expect(pointInPolygon({ lat: 55, lon: -175 }, ring)).toBe(true);
+    expect(pointInPolygon({ lat: 55, lon: 175 }, ring)).toBe(true);
+    expect(pointInPolygon({ lat: 55, lon: 0 }, ring)).toBe(false);
+  });
 });
