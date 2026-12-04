@@ -199,3 +199,17 @@ From the first live flight with OpenAI. The controller sounded cheerful and padd
 - **Delivery (prompt atc-v7).** Neutral, flat, brisk delivery. Conversational words are banned; "roger" is allowed only for a pilot report that needs no instruction. Engine text (`say`, controller tasks) is spoken word for word with nothing added.
 - **Refusals (atc-v6).** The engine renders pilot-facing words when the pilot can fix the problem (no flight plan on file, VFR plan). Otherwise it is a plain "unable". "Stand by" is used only when ATC will speak again right away.
 - **Push-to-talk.** X-Plane push-to-talk now keys the microphone in the window. A transmission with less than 100 ms of audio is never committed (the API rejects it); the pilot sees why instead.
+
+### D-027 Runway names follow CIFP when X-Plane scenery lags a renumbering — Accepted (2026-12-04)
+X-Plane's airport scenery (Global Airports apt.dat) can keep runway numbers that the AIRAC data has since changed. At KCLL the scenery still has 16/34 and 10/28. CIFP (AIRAC 2406), and so the in-sim GPS and current charts, has RW17/RW35 and RW11/RW29 at exactly the same thresholds. The pilot could not file runway 17.
+- **Rule.** The repository names an apt.dat runway end with its CIFP designator when:
+  - the CIFP threshold is within 0.1 nm;
+  - the L/R/C suffix is the same;
+  - the number differs by 1–2 (magnetic variation drift).
+- **Consistency.**
+  - Both ends must stay reciprocal. An end without its own CIFP record takes the reciprocal of the other.
+  - A name that apt.dat already uses at that airport stays with its own runway.
+  - An airport whose result would repeat a name keeps all its apt.dat names.
+  - Formatting alone ("1" against "01") is not a rename.
+- **Data.** The scenery name stays in `sceneryIdent`, and geometry always comes from apt.dat. Everything reads runways through the repository (flight plan, ATC phraseology, flight-state runway detection, map), so all of them use the current names.
+- **Scale.** Over the installed AIRAC 2406 data, 536 of 12,673 airports with procedures are renamed this way. 568 airports have CIFP runways that match no scenery runway at all (a different layout, not a number): those are left unmatched and are not usable for procedures.

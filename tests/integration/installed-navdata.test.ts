@@ -324,6 +324,26 @@ describe.skipIf(!enabled)('installed X-Plane navdata: flight plans', () => {
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
+  it('KCLL: scenery 16/34 and 10/28 carry the CIFP names 17/35 and 11/29 (D-027)', () => {
+    // apt.dat (Global Airports) still has 16/34, 10/28; CIFP KCLL.dat RW17 is at
+    // N30°35'47.90" W096°21'46.28", the apt.dat 16 threshold.
+    const rw = repo
+      .airport('KCLL')!
+      .runways.map((r) =>
+        r.ends.map((e) => `${e.ident}${e.sceneryIdent ? `(${e.sceneryIdent})` : ''}`).join('/'),
+      );
+    expect(rw.sort()).toEqual(['11(10)/29(28)', '17(16)/35(34)', '4/22']);
+    const req = FlightPlanRequestSchema.parse({
+      ...scenarioPlan,
+      destination: 'KCLL',
+      arrivalRunway: '17',
+      approach: { ident: 'R17', transition: null },
+      routeText: 'DCT',
+    });
+    const { issues } = buildFlightPlan(routeLookup(repo), routeLookup(repo), req, repo.navCycle());
+    expect(issues.filter((i) => i.kind === 'unknown_runway')).toEqual([]);
+  });
+
   it('builds the N31634 scenario plan from the fixture', () => {
     const req = FlightPlanRequestSchema.parse(scenarioPlan);
     const { plan, issues } = buildFlightPlan(

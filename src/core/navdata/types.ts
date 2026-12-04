@@ -42,12 +42,15 @@ export interface AirportNavMeta {
 }
 
 export interface RunwayEnd {
+  /** Current designator: from CIFP (AIRAC) when it renamed the scenery runway, else apt.dat. */
   ident: string; // "17R"
   lat: number;
   lon: number;
   displacedThresholdM: number;
   /** True bearing from this end toward the opposite end. */
   headingTrueDeg: number;
+  /** apt.dat designator when CIFP renamed this end (e.g. "16" for CIFP RW17 at KCLL). */
+  sceneryIdent?: string;
 }
 
 export interface Runway {

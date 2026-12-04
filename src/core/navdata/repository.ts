@@ -3,7 +3,13 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { bboxAround, distanceNm, pointInPolygon, type BBox, type LatLon } from '../geo/geo';
 import { limitToFtMsl } from './parsers/openAir';
-import { assembleProcedures, parseCifp, type CifpFile, type Procedure } from './parsers/cifp';
+import {
+  assembleProcedures,
+  parseCifp,
+  type CifpFile,
+  type CifpRunway,
+  type Procedure,
+} from './parsers/cifp';
 import type {
   Airport,
   AirportFrequency,
@@ -18,6 +24,7 @@ import type {
   Navaid,
   NavaidType,
   Runway,
+  RunwayEnd,
 } from './types';
 
 export interface AirportDetail extends Airport {
@@ -191,7 +198,19 @@ export class NavDataRepository {
     };
   }
 
+  /**
+   * Runways from apt.dat, named as the AIRAC data names them (D-027): X-Plane's
+   * scenery can lag a renumbering (KCLL 16/34 in apt.dat is RW17/RW35 in CIFP,
+   * same thresholds), and the pilot's GPS, charts and ATC use the CIFP names.
+   */
   runways(icao: string): Runway[] {
+    const raw = this.sceneryRunways(icao);
+    const cifp = this.cifp(icao)?.runways ?? [];
+    return cifp.length ? renameRunways(raw, cifp) : raw;
+  }
+
+  /** Runways exactly as apt.dat gives them. */
+  sceneryRunways(icao: string): Runway[] {
     const rows = this.db.prepare('SELECT * FROM runways WHERE airport = ?').all(icao) as Record<
       string,
       number | string
@@ -630,4 +649,76 @@ export class NavDataRepository {
       this.procedures(icao).find((p) => p.kind === kind && p.ident === ident.toUpperCase()) ?? null
     );
   }
+}
+
+/** A CIFP threshold within this distance of an apt.dat end is the same runway end. */
+const SAME_THRESHOLD_NM = 0.1;
+/** Renumbering after magnetic variation drift: the number moves by 1, rarely 2. */
+const MAX_RENUMBER = 2;
+
+const RWY_RE = /^(\d{1,2})([LRC]?)$/;
+const SWAP: Record<string, string> = { L: 'R', R: 'L', C: 'C', '': '' };
+
+const parseRwy = (id: string): { n: number; s: string } | null => {
+  const m = RWY_RE.exec(id);
+  return m ? { n: Number(m[1]), s: m[2] ?? '' } : null;
+};
+const numDiff = (a: number, b: number): number => {
+  const d = Math.abs(a - b) % 36;
+  return Math.min(d, 36 - d);
+};
+const fmt = (n: number, s: string): string => `${String(((n + 35) % 36) + 1).padStart(2, '0')}${s}`;
+
+/** CIFP runway at this end's threshold with the same suffix and a number 1-2 away, or null. */
+function cifpMatch(
+  e: RunwayEnd,
+  cifp: readonly CifpRunway[],
+  taken: ReadonlySet<string>,
+): { n: number; s: string } | null {
+  const a = parseRwy(e.ident);
+  if (!a) return null;
+  for (const c of cifp) {
+    const b = parseRwy(c.ident.trim().replace(/^RW/, ''));
+    // A name apt.dat already uses at this airport belongs to that runway.
+    if (!b || b.s !== a.s || taken.has(fmt(b.n, b.s))) continue;
+    const d = numDiff(a.n, b.n);
+    if (d < 1 || d > MAX_RENUMBER || distanceNm(e, c) > SAME_THRESHOLD_NM) continue;
+    return b;
+  }
+  return null;
+}
+
+/**
+ * Names apt.dat runway ends as CIFP does when the scenery lags a renumbering.
+ * Rules: a CIFP threshold within 0.1 nm, same L/R/C, number 1-2 away; both
+ * ends stay reciprocal (an end without its own CIFP record takes the
+ * reciprocal of the other); an airport whose result would repeat a name keeps
+ * every apt.dat name. Formatting alone ("1" vs "01") is not a rename.
+ */
+export function renameRunways(raw: Runway[], cifp: readonly CifpRunway[]): Runway[] {
+  const taken = new Set(
+    raw.flatMap((r) => r.ends.map((e) => parseRwy(e.ident)).map((p) => (p ? fmt(p.n, p.s) : ''))),
+  );
+  const out = raw.map((r) => {
+    const [a, b] = r.ends;
+    const pa = parseRwy(a.ident);
+    const pb = parseRwy(b.ident);
+    const ma = cifpMatch(a, cifp, taken);
+    const mb = cifpMatch(b, cifp, taken);
+    if (!pa || !pb || (!ma && !mb)) return r;
+    const na = ma ?? { n: mb!.n + 18, s: SWAP[mb!.s] ?? '' };
+    const nb = mb ?? { n: ma!.n + 18, s: SWAP[ma!.s] ?? '' };
+    // Both ends must move together and stay reciprocal.
+    if (numDiff(na.n + 18, nb.n) !== 0 || na.s !== (SWAP[nb.s] ?? '')) return r;
+    if (numDiff(pa.n, na.n) > MAX_RENUMBER || numDiff(pb.n, nb.n) > MAX_RENUMBER) return r;
+    const end = (e: RunwayEnd, p: { n: number; s: string }): RunwayEnd => {
+      const id = fmt(p.n, p.s);
+      return { ...e, ident: id, sceneryIdent: e.ident };
+    };
+    return { ...r, ends: [end(a, na), end(b, nb)] as [RunwayEnd, RunwayEnd] };
+  });
+  const names = out.flatMap((r) =>
+    r.ends.map((e) => parseRwy(e.ident)).map((p) => (p ? fmt(p.n, p.s) : '')),
+  );
+  return new Set(names).size === names.length ? out : raw;
 }
