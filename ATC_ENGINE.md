@@ -210,7 +210,7 @@ installed data. They are not hardcoded into the engine.
 ## 8. Radar vectoring policy
 
 Vectoring (heading assignments for navigation) is **disabled by default**.
-It is enabled only when one of these is true:
+Implemented for vectors to final (D-025) with condition 1 below. It is enabled only when one of these is true:
 
 1. **Verified MVA/MIA data** for the sector has been imported (FAA publishes
    MVA charts. Importer TBD, see DECISIONS D-008). Assigned altitude ≥ MVA for

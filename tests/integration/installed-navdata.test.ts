@@ -28,6 +28,9 @@ import { destination } from '../../src/core/geo/geo';
 import { buildFlightContext, FlightStateEngine } from '../../src/core/flightstate';
 import { EventBus } from '../../src/core/events/EventBus';
 import { generateFlight } from '../helpers/flightGen';
+import { finalCourse, planVectorsToFinal } from '../../src/core/atc/vectors';
+import { parseMvaAixm } from '../../src/core/mva/aixm';
+import { MvaIndex } from '../../src/core/mva/MvaIndex';
 
 // Opt-in: XPLANE_ROOT=/path/to/X-Plane\ 12 npm test
 // Expected values = ATC_ENGINE.md §7 scenario table, which was read from the
@@ -36,6 +39,7 @@ import { generateFlight } from '../helpers/flightGen';
 // legitimately change: update §7 from the data, never from memory.
 const root = process.env['XPLANE_ROOT'];
 const enabled = !!root && existsSync(join(root, 'Resources/default data/earth_fix.dat'));
+const mvaDir = process.env['MVA_DIR'];
 
 describe.skipIf(!enabled)('installed X-Plane navdata: test scenario (ATC_ENGINE §7)', () => {
   let dir: string;
@@ -196,6 +200,55 @@ describe.skipIf(!enabled)('installed X-Plane navdata: test scenario (ATC_ENGINE 
     for (const icao of ['KCLL', 'KDWH', 'KGLS']) {
       const r = m.get(icao);
       if (r) expect(r.altimeterInHg).toBeGreaterThan(28);
+    }
+  });
+
+  // Also needs the real FAA I90 MVA files: MVA_DIR=~/Downloads/mva (D-024, D-025).
+  it.skipIf(!mvaDir)('vectors to KGLS RNAV 14 with the I90 MVA charts', () => {
+    const charts = ['FUS3', 'FUS5'].map((c) => {
+      const p = parseMvaAixm(readFileSync(join(mvaDir!, `I90_MVA_${c}.xml`), 'utf8'));
+      return {
+        schema: 1 as const,
+        id: '0'.repeat(16),
+        label: `I90 ${c}`,
+        version: p.version,
+        facility: p.facility,
+        chart: p.chart,
+        sourceFile: c,
+        sha256: '0'.repeat(64),
+        importedAtMs: 0,
+        sectors: p.sectors,
+      };
+    });
+    const mva = new MvaIndex(charts);
+    const kgls = repo.airport('KGLS')!;
+    const proc = repo.procedure('KGLS', 'APPCH', 'R14')!;
+    const vpa = approachParts(proc)
+      .final.map((l) => l.verticalAngleDeg)
+      .find((v): v is number => v !== null);
+    expect(vpa).toBe(-3);
+    const g = resolveApproach(repo, kgls, 'R14', null);
+    const fc = finalCourse(g.approach!, Math.abs(vpa!));
+    if (typeof fc === 'string') throw new Error(fc);
+    expect(fc.faf).toMatchObject({ ident: 'SWANE', altFt: 1800 });
+    expect(fc.gateNm).toBe(1);
+    // CIFP magnetic course 138 vs the computed true course: about 2° east variation
+    expect(fc.courseTrueDeg - 138).toBeGreaterThan(1);
+    expect(fc.courseTrueDeg - 138).toBeLessThan(4);
+    for (const [brg, d] of [
+      [315, 20],
+      [0, 15],
+      [90, 12],
+      [225, 10],
+      [270, 15],
+    ] as const) {
+      const p = planVectorsToFinal(destination(kgls, brg, d), fc, 2, mva);
+      if (typeof p === 'string') throw new Error(p);
+      expect(p.altFt).toBeGreaterThanOrEqual(Math.max(p.mvaFt, 1800));
+      expect(p.altFt % 100).toBe(0);
+      expect(p.step.joinNm).toBeGreaterThanOrEqual(3);
+      // at or below the 3° path at the join point
+      expect(p.altFt).toBeLessThanOrEqual(1800 + p.step.joinNm * 318.5);
     }
   });
 });

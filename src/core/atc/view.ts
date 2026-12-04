@@ -11,7 +11,9 @@ export interface ActiveAssignments {
   /** Facility ATC last told the pilot to contact, until the pilot checks in. */
   contact: { name: string; khz: number } | null;
   runway: string | null;
-  /** Cleared approach (published name) and where it starts, until cancelled. */
+  /** Assigned radar heading (magnetic) until the aircraft is established or cleared direct. */
+  headingDeg: number | null;
+  /** Cleared approach (published name) and where it starts (null = established on final via vectors). */
   approach: { name: string; fix: string | null } | null;
   /** Altitude monitoring is off: flying a published approach or missed approach. */
   onProcedure: boolean;
@@ -29,7 +31,8 @@ export interface AtcView {
       | 'takeoff'
       | 'landing'
       | 'approach'
-      | 'missed_approach';
+      | 'missed_approach'
+      | 'heading';
     status: string;
     issuedBy: string;
     issuedAtMs: number;

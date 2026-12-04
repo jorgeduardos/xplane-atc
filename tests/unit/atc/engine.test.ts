@@ -235,7 +235,7 @@ describe('altitude and direct-to', () => {
     expect(e.assignAltitude(5000).ok).toBe(false); // redundant
     const low = e.assignAltitude(2000);
     expect(low.ok).toBe(false);
-    if (!low.ok) expect(low.reasons.join()).toMatch(/MEA\/MVA/);
+    if (!low.ok) expect(low.reasons.join()).toMatch(/imported MVA/);
     expect(e.assignAltitude(4000).ok).toBe(true);
     expect(
       e

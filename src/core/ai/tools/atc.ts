@@ -161,7 +161,7 @@ export const ATC_TOOLS: ToolSpec[] = [
     name: 'clear_approach',
     class: 'mutation',
     description:
-      'Approach or center only: clear the aircraft for an instrument approach at its destination when the pilot requests one ("request the RNAV 14"). Leave approach empty for the filed approach. The engine checks that the approach starts at a published fix on the route ahead and returns the words to say. Vectors are not available.',
+      'Approach or center only: clear the aircraft for an instrument approach at its destination when the pilot requests one ("request the RNAV 14"). Leave approach empty for the filed approach. The engine checks that the approach starts at a published fix on the route ahead; if not, it gives radar vectors when MVA charts are imported. Returns the words to say.',
     args: z
       .object({
         approach: z
@@ -179,6 +179,28 @@ export const ATC_TOOLS: ToolSpec[] = [
     run: (a, ctx) => {
       const e = engine(ctx);
       return e ? outcome(ctx, e.clearApproach(a.approach || null)) : unavailable(ctx);
+    },
+  }),
+  spec({
+    name: 'vectors_to_final',
+    class: 'mutation',
+    description:
+      'Approach or center only: when the pilot requests vectors ("request vectors for the RNAV 14", "vectors to final"). The engine plans the heading and altitude from the imported MVA charts and returns the words to say; it turns the aircraft onto final by itself later. Leave approach empty for the filed approach.',
+    args: z
+      .object({
+        approach: z
+          .string()
+          .trim()
+          .max(40)
+          .regex(/^[A-Za-z0-9 ()/-]*$/, 'approach: letters, digits, spaces')
+          .nullable()
+          .optional()
+          .describe('Approach as the pilot named it ("RNAV 14"), or null for the filed one'),
+      })
+      .strict(),
+    run: (a, ctx) => {
+      const e = engine(ctx);
+      return e ? outcome(ctx, e.vectorsToFinal(a.approach || null)) : unavailable(ctx);
     },
   }),
   spec({
@@ -240,6 +262,14 @@ export const ATC_TOOLS: ToolSpec[] = [
           .nullable()
           .optional()
           .describe('Approach the pilot read back, e.g. "RNAV 14"'),
+        heading_deg: z
+          .number()
+          .int()
+          .min(1)
+          .max(360)
+          .nullable()
+          .optional()
+          .describe('Heading the pilot read back, degrees ("heading zero niner zero" = 90)'),
         transcript: z
           .string()
           .max(300)
@@ -259,6 +289,7 @@ export const ATC_TOOLS: ToolSpec[] = [
           fix: a.fix ?? null,
           runway: a.runway ?? null,
           approach: a.approach ?? null,
+          headingDeg: a.heading_deg ?? null,
         },
         a.transcript ?? null,
       );

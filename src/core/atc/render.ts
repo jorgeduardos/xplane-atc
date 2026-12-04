@@ -2,6 +2,8 @@ import {
   spokenAltitude,
   spokenCallsign,
   spokenFrequency,
+  spokenHeading,
+  spokenMiles,
   spokenRunway,
   spokenSquawk,
 } from './phraseology';
@@ -32,6 +34,8 @@ export function spokenSlot(s: Slot): string {
       return s.spoken;
     case 'approach':
       return spokenApproach(s.name);
+    case 'heading':
+      return spokenHeading(s.deg);
   }
 }
 
@@ -54,6 +58,8 @@ export function slotText(s: Slot): string {
       return s.spoken;
     case 'approach':
       return s.name;
+    case 'heading':
+      return `heading ${String(s.deg).padStart(3, '0')}`;
   }
 }
 
@@ -111,6 +117,8 @@ export function correctionPhrase(name: string, s: Slot, all: Record<string, Slot
       const until = all['until'];
       if (name === 'altitude' && until?.kind === 'fix')
         return `maintain ${spokenSlot(s)} until ${until.ident}`;
+      if (name === 'altitude' && all['approach'] && all['heading'])
+        return `maintain ${spokenSlot(s)} until established on the final approach course`;
       return `${name === 'expect' ? 'expect' : 'maintain'} ${spokenSlot(s)}`;
     }
     case 'squawk':
@@ -131,6 +139,8 @@ export function correctionPhrase(name: string, s: Slot, all: Record<string, Slot
       return `contact ${s.spoken}`;
     case 'approach':
       return `cleared ${spokenSlot(s)} approach`;
+    case 'heading':
+      return headingPhrase(s);
   }
 }
 
@@ -209,4 +219,50 @@ export function renderMissedApproach(
 /** Non-towered destination (7110.65 4-8-8): "radar service terminated, change to advisory frequency approved." */
 export function renderAdvisory(callsign: string): string {
   return `${spokenCallsign(callsign)}, radar service terminated, change to advisory frequency approved.`;
+}
+
+/** "turn left heading two seven zero" / "fly heading two seven zero". */
+export function headingPhrase(h: Extract<Slot, { kind: 'heading' }>): string {
+  return `${h.turn ? `turn ${h.turn}` : 'fly'} heading ${spokenSlot(h)}`;
+}
+
+const altitudeVerb = (ft: number, currentFt: number | null): string =>
+  currentFt === null || Math.abs(currentFt - ft) < 200
+    ? 'maintain'
+    : currentFt < ft
+      ? 'climb and maintain'
+      : 'descend and maintain';
+
+/**
+ * Positioning vector (7110.65 5-6-2, 5-9-1): "turn left heading two seven
+ * zero, descend and maintain two thousand, vectors for RNAV runway one four
+ * approach."
+ */
+export function renderVector(
+  callsign: string,
+  heading: Extract<Slot, { kind: 'heading' }>,
+  alt: Extract<Slot, { kind: 'altitude' }> | null,
+  currentFt: number | null,
+  approach: Extract<Slot, { kind: 'approach' }>,
+): string {
+  const parts = [`${spokenCallsign(callsign)}, ${headingPhrase(heading)}`];
+  if (alt) parts.push(`${altitudeVerb(alt.ft, currentFt)} ${spokenSlot(alt)}`);
+  parts.push(`vectors for ${spokenSlot(approach)} approach`);
+  return `${parts.join(', ')}.`;
+}
+
+/**
+ * Intercept and approach clearance (7110.65 4-8-1): "four miles from SWANE,
+ * turn left heading one two zero, maintain two thousand until established on
+ * the final approach course, cleared RNAV runway one four approach."
+ */
+export function renderVectorApproach(
+  callsign: string,
+  from: { fix: string; distNm: number },
+  heading: Extract<Slot, { kind: 'heading' }>,
+  alt: Extract<Slot, { kind: 'altitude' }>,
+  currentFt: number | null,
+  approach: Extract<Slot, { kind: 'approach' }>,
+): string {
+  return `${spokenCallsign(callsign)}, ${spokenMiles(from.distNm)} from ${from.fix}, ${headingPhrase(heading)}, ${altitudeVerb(alt.ft, currentFt)} ${spokenSlot(alt)} until established on the final approach course, cleared ${spokenSlot(approach)} approach.`;
 }

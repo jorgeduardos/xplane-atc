@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { MvaIndex } from '../core/mva/MvaIndex';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import WebSocket from 'ws';
@@ -91,6 +92,8 @@ export class AiService {
       navdata: NavDataManager;
       staleAfterMs: () => number;
       metars: MetarStore;
+      /** Imported FAA MVA charts (D-024). */
+      mva: () => MvaIndex;
     },
   ) {
     this.settings = new SettingsStore(
@@ -117,6 +120,7 @@ export class AiService {
           : null;
       },
       metar: (icao) => deps.metars.get(icao),
+      mva: () => deps.mva(),
       ownerOf: (khz, near) => {
         const nav = ctx.nav();
         const o = nav ? ownerForKhz(nav, khz, near) : null;

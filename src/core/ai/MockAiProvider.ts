@@ -132,6 +132,14 @@ export class MockAiProvider implements AiProvider {
       !/\bFLY\b/.test(t)
     )
       return this.spoken(this.tool('report_missed_approach'), cs);
+    const vec =
+      /\bREQUEST(?:ING)?\s+VECTORS\b(?:\s+(?:FOR|TO)\s+(?:THE\s+)?(.*?))?(?:\s+APPROACH)?\s*$/.exec(
+        t,
+      );
+    if (vec) {
+      const which = vec[1] && !/^FINAL\b/.test(vec[1]) ? vec[1].trim() : null;
+      return this.spoken(this.tool('vectors_to_final', which ? { approach: which } : {}), cs);
+    }
     const appr =
       /\bREQUEST(?:ING)?\s+(?:THE\s+)?((?:RNAV|GPS|ILS|LOC|LOCALIZER|VOR|NDB)\b[A-Z0-9 ]*?)(?:\s+APPROACH)?\s*$/.exec(
         t,
@@ -199,7 +207,8 @@ export class MockAiProvider implements AiProvider {
       t,
     )?.[1];
     const runway = approach ? undefined : /\bRUNWAY\s+(\d{1,2}[LRC]?)\b/.exec(t)?.[1];
-    if (!altitude && !squawk && !freq && !fix && !runway && !approach) return null;
+    const heading = /\bHEADING\s+(\d{1,3})\b/.exec(t)?.[1];
+    if (!altitude && !squawk && !freq && !fix && !runway && !approach && !heading) return null;
     return {
       altitude_ft: altitude ? Number(altitude) : null,
       squawk: squawk ?? null,
@@ -207,6 +216,7 @@ export class MockAiProvider implements AiProvider {
       fix: fix ?? null,
       runway: runway ?? null,
       approach: approach ?? null,
+      heading_deg: heading ? Number(heading) : null,
     };
   }
 }

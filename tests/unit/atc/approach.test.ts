@@ -186,10 +186,10 @@ describe('approach clearance', () => {
     expect(!r.ok && r.reasons.join()).toMatch(/radar/);
   });
 
-  it('never joins the approach off the route (no MVA/MEA data)', () => {
+  it('never joins the approach off the route without MVA charts', () => {
     w.plan = { ...PLAN3, waypoints: [PLAN3.waypoints[0]!, PLAN3.waypoints[2]!] };
     const r = inbound().clearApproach(null);
-    expect(!r.ok && r.reasons.join()).toMatch(/not imported/);
+    expect(!r.ok && r.reasons.join()).toMatch(/none imported/);
   });
 
   it('readback: altitude and approach; wrong runway is corrected', () => {
@@ -309,7 +309,7 @@ describe('tower, landing and missed approach', () => {
     w.t = tel({ com1: APP, lat: -30, lon: -19.95, alt: 2500, ground: false });
     e.notePilotTransmission();
     const again = e.clearApproach(null);
-    expect(!again.ok && again.reasons.join()).toMatch(/missed-approach hold ZZHLD.*not imported/);
+    expect(!again.ok && again.reasons.join()).toMatch(/missed-approach hold ZZHLD.*none imported/);
   });
 
   it('missed approach detected by the flight-state engine is announced once', () => {

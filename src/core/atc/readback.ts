@@ -29,6 +29,8 @@ function heardFor(slot: Slot, heard: ReadbackSlots): string | number | null {
       return heard.runway;
     case 'approach':
       return heard.approach ?? null;
+    case 'heading':
+      return heard.headingDeg ?? null;
     case 'airport':
     case 'contact':
       return null; // limit and facility name are not compared
@@ -49,6 +51,8 @@ function matches(slot: Slot, v: string | number): boolean {
       return normRunway(String(v)) === normRunway(slot.ident);
     case 'approach':
       return wordsMatchApproach(String(v), slot.name);
+    case 'heading':
+      return typeof v === 'number' && (Math.round(v) % 360 || 360) === (slot.deg % 360 || 360);
     case 'airport':
     case 'contact':
       return true;

@@ -75,11 +75,14 @@ function calling.**
 ## Phase 5 — Instrument approaches
 - ☐ CIFP leg model (IF/TF/DF/CA/HM…), transitions, restrictions. (Fix-level geometry via `resolveApproach` is enough for part 1; arcs, CF/DF construction still open.)
 - ☑ **Part 1 (D-023):** approach clearance from a published start fix on the route ("maintain 3000 until FOMAH, cleared RNAV runway one four approach"), on request (`clear_approach`) or proactively near the filed transition. Approach readbacks. Altitude monitoring off on the procedure. Approach → tower near the FAF (or advisory frequency at non-towered fields). Tower check-in → landing clearance on the approach runway. Missed approach by pilot report or detection: back to approach, published hold noted. Prompt `atc-v4`. Mock full-flight scenario KDWH → FOMAH → RNAV 14 → KGLS (Source tab).
-  - ☐ A second approach after a missed one is possible only when the missed hold is itself a starting fix. KGLS DELVE is not, so it needs vectors.
+  - ☑ A second approach after a missed one: from the published hold when it is a starting fix, otherwise by vectors (D-025) when MVA charts are imported.
   - ☐ Holding instructions, straight-in/procedure-turn rules, cancel IFR at non-towered fields, circling.
 - ☑ Scope the FAA MVA import (D-008): format verified on the real Houston I90 FUS3/FUS5 files.
 - ☑ MVA importer (D-024): FAA AIXM 5.1 XML (holes, CRS84 lon/lat, FT/MSL only, a file with any bad sector is refused whole), zod-validated store in `userData/mva/` (survives navdata rebuilds), lookup at a point and along a path (highest of all charts, null where uncovered), map overlay with a chart picker, import/remove panel. Synthetic fixture tests; opt-in check against the real I90 FUS3/FUS5 files (`MVA_DIR`).
-  - ☐ Not used by ATC yet: vectors and MVA-based descents are next.
+- ☑ Vectors to final (D-025): `vectors_to_final` tool, automatic for a filed approach without a transition, and the fallback of `clear_approach` when no published start is ahead. Intercept ≤ 30° joining ≥ 2 nm outside the approach gate; altitude ≥ MVA on the whole path, ≥ FAF altitude, at or below the published glidepath at the join; positioning heading first when needed, the engine turns the aircraft to final by itself; re-vectors when the aircraft moves away from the turn point. Descents below the cleared altitude are allowed down to the MVA on the next 3 minutes.
+  - ☐ Heading compliance monitoring (the engine assigns headings but does not yet call "check heading").
+  - ☐ Downwind/base vectoring pattern: today a wrong-side aircraft gets one positioning heading and then a base turn of up to ~160°.
+  - ☐ Mock sim does not follow ATC headings, so in-app vectors are checked only up to the readback; the full sequence is covered by a unit test that flies the headings.
 - ☐ Vectors to final: intercept heading and altitude ≥ MVA, "maintain until established, cleared … approach", heading compliance, re-vector or cancel. Only inside imported MVA coverage. Elsewhere, approach clearance via the published starting fix.
 
 ## Phase 6 — Realism and training

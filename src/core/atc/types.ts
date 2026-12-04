@@ -4,6 +4,7 @@ import type { FlightSnapshot } from '../flightstate/FlightStateEngine';
 import type { NavDataRepository } from '../navdata/repository';
 import type { NormalizedTelemetry } from '../../shared/telemetry';
 import type { Metar } from '../weather/metar';
+import type { MvaIndex } from '../mva/MvaIndex';
 export type { ActiveAssignments } from './view';
 
 // ATC engine types (ATC_ENGINE §1, Phase 4 subset). The engine is the only
@@ -20,7 +21,9 @@ export type Slot =
   /** Facility the pilot must contact, with the spoken name. */
   | { kind: 'contact'; facilityKey: string; spoken: string }
   /** CIFP approach at an airport; `name` as cifp.approachName() gives it. */
-  | { kind: 'approach'; airport: string; ident: string; name: string };
+  | { kind: 'approach'; airport: string; ident: string; name: string }
+  /** Magnetic heading, 1..360 in 5° steps; `turn` null = "fly heading". */
+  | { kind: 'heading'; deg: number; turn: 'left' | 'right' | null };
 
 export type ClearanceKind =
   | 'ifr_clearance'
@@ -30,7 +33,9 @@ export type ClearanceKind =
   | 'takeoff'
   | 'landing'
   | 'approach'
-  | 'missed_approach';
+  | 'missed_approach'
+  /** Radar vector (heading, maybe altitude), D-025. */
+  | 'heading';
 
 export type ClearanceStatus =
   | 'transmitted'
@@ -50,6 +55,8 @@ export interface ReadbackSlots {
   runway: string | null;
   /** Approach as the pilot said it ("RNAV 14"); matched by wordsMatchApproach. */
   approach?: string | null;
+  /** Heading the pilot read back, degrees magnetic. */
+  headingDeg?: number | null;
 }
 
 export type ReadbackResult =
@@ -96,6 +103,8 @@ export interface AtcWorld {
   owner(): IssuedBy | null;
   /** Facility that would answer on `khz` near a point (same rule as owner()). */
   ownerOf(khz: number, near: { lat: number; lon: number }): IssuedBy | null;
+  /** Imported FAA MVA charts (D-024); null or empty = no vectors. */
+  mva?: () => MvaIndex | null;
   /** Latest METAR for an airport from a recent X-Plane real-weather file, or null. */
   metar?: (icao: string) => Metar | null;
 }

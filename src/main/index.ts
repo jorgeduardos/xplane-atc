@@ -67,6 +67,7 @@ const ai = new AiService({
   navdata,
   staleAfterMs: () => settings.get().staleAfterMs,
   metars: new MetarStore(() => settings.get().xplaneRoot),
+  mva: () => mva.index(),
 });
 
 function createWindow(): void {

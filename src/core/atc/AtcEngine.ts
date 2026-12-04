@@ -2,8 +2,18 @@ import { GROUND_PHASES, type FlightPhase } from '../events/types';
 import { resolveApproach, type ApproachGeometry } from '../flightstate/context';
 import { altitudeFt, approachParts } from '../navdata/parsers/cifp';
 import type { NormalizedTelemetry } from '../../shared/telemetry';
+import type { NavDataRepository } from '../navdata/repository';
+import type { FlightPlan } from '../flightplan/types';
 import { keyOfName, wordsMatchApproach } from './approach';
-import { destination, distanceNm, type LatLon } from '../geo/geo';
+import { destination, distanceNm, normalizeDeg, type LatLon } from '../geo/geo';
+import {
+  establishedOnFinal,
+  finalCourse,
+  planVectorsToFinal,
+  samplePath,
+  turnTo,
+  type FinalCourse,
+} from './vectors';
 import { airportFrequency, facilityFrequencyNear } from './handoffs';
 import {
   spokenAirportName,
@@ -26,6 +36,8 @@ import {
   renderLanding,
   renderReadbackReply,
   renderTakeoff,
+  renderVector,
+  renderVectorApproach,
   slotText,
 } from './render';
 import { allocateSquawk } from './squawk';
@@ -76,6 +88,12 @@ export const SIM_WIND_MAX_NM = 15;
 export const APPROACH_CLEARANCE_NM = 15;
 /** Approach → tower when this close to the FAF, or past it. */
 export const TOWER_HANDOFF_FAF_NM = 3;
+/** Vectors to final for a filed approach without a transition: start this close to the destination. */
+export const VECTORS_START_NM = 25;
+/** Re-vector when the aircraft has gone this much farther from the turn point than its closest. */
+export const REVECTOR_NM = 2;
+/** Descents below the cleared altitude are checked against the MVA along this much flight time. */
+export const MVA_LOOKAHEAD_MIN = 3;
 /** The approach's starting fix counts as passed within this distance. */
 const START_FIX_PASSED_NM = 1;
 const ON_APPROACH_PHASES: ReadonlySet<FlightPhase> = new Set([
@@ -120,6 +138,15 @@ export class AtcEngine {
     start: string;
     radarKhz: number | null;
     startPassed: boolean;
+    /** Vectored approach: "established" on this final course replaces the start fix. */
+    final: FinalCourse | null;
+  } | null = null;
+  /** Vectors to final in progress (positioning heading issued, intercept not yet). */
+  private vec: {
+    procIdent: string;
+    issuedBy: IssuedBy;
+    turnPoint: LatLon;
+    closestNm: number;
   } | null = null;
   /** After a missed approach: the published hold, for a new approach clearance. */
   private missed: { approachId: string; holdFix: string | null; altFt: number | null } | null =
@@ -139,6 +166,7 @@ export class AtcEngine {
     this.handoffs.clear();
     this.aglSince = null;
     this.appr = null;
+    this.vec = null;
     this.missed = null;
     this.checkIn = null;
     this.notes.length = 0;
@@ -273,10 +301,15 @@ export class AtcEngine {
     if (ft > MAX_ASSIGNED_FT) reasons.push('altitudes at or above FL180 are not supported yet');
     if (ifr && plan) {
       const floor = Math.min(plan.cruiseAltFt, (ifr.slots['altitude'] as { ft: number }).ft);
-      if (ft < floor)
-        reasons.push(
-          `no minimum-altitude data (MEA/MVA) to check altitudes below ${floor} ft; unable lower until an approach clearance`,
-        );
+      if (ft < floor) {
+        const m = t && !t.quality.stale ? this.mvaAhead(t) : null;
+        if (!m)
+          reasons.push(
+            `no minimum-altitude data (imported MVA covering the next ${MVA_LOOKAHEAD_MIN} minutes of flight) to check altitudes below ${floor} ft`,
+          );
+        else if (ft < m.floorFt)
+          reasons.push(`${ft} ft is below the minimum vectoring altitude ahead (${m.floorFt} ft)`);
+      }
       if (this.active().altitudeFt === ft)
         reasons.push(`${ft} ft is already the assigned altitude`);
     }
@@ -323,7 +356,9 @@ export class AtcEngine {
     if (reasons.length || !plan || !owner) return this.reject(reasons);
     const slots: Record<string, Slot> = { fix: { kind: 'fix', ident } };
     for (const c of this.clearances)
-      if (c.kind === 'direct' && c.status !== 'cancelled') c.status = 'superseded';
+      if ((c.kind === 'direct' || c.kind === 'heading') && c.status !== 'cancelled')
+        c.status = 'superseded';
+    this.vec = null;
     const say = renderDirect(plan.callsign, { kind: 'fix', ident });
     return {
       ok: true,
@@ -426,27 +461,40 @@ export class AtcEngine {
    * those need MVA data (Phase 5, later). `identRaw`: CIFP ident ("R14") or
    * words ("RNAV 14"); null = the filed approach.
    */
-  clearApproach(identRaw: string | null = null): IssueOutcome {
+  /** Approach the request names (or the filed one), with the common preconditions. */
+  private selectApproach(identRaw: string | null):
+    | {
+        plan: FlightPlan;
+        t: NormalizedTelemetry;
+        nav: NavDataRepository;
+        owner: IssuedBy;
+        dest: NonNullable<ReturnType<NavDataRepository['airport']>>;
+        proc: ReturnType<NavDataRepository['approaches']>[number];
+      }
+    | { rejected: IssueOutcome } {
+    const rej = (reasons: string[]): { rejected: IssueOutcome } => ({
+      rejected: this.reject(reasons),
+    });
     const reasons: string[] = [];
     const plan = this.world.plan();
     const t = this.world.telemetry();
     const nav = this.world.nav();
     const owner = this.world.owner();
-    const { phase, snapshot } = this.world.flight();
+    const { phase } = this.world.flight();
     if (!plan) reasons.push('no flight plan is filed');
     if (!this.ifr()) reasons.push('no IFR clearance has been issued');
     if (!t || t.quality.stale) reasons.push('no current telemetry for the aircraft');
     if (phase === null || GROUND_PHASES.has(phase)) reasons.push('the aircraft is not airborne');
     if (!owner || !RADAR_ROLES.has(owner.role ?? ''))
       reasons.push('approach clearances come from an approach or center (radar) frequency');
-    if (reasons.length || !plan || !t || !nav || !owner) return this.reject(reasons);
+    if (reasons.length || !plan || !t || !nav || !owner) return rej(reasons);
     const dest = nav.airport(plan.destination);
-    if (!dest) return this.reject([`destination ${plan.destination} is not in navdata`]);
+    if (!dest) return rej([`destination ${plan.destination} is not in navdata`]);
     const procs = nav.approaches(dest.icao);
     const list = procs.map((p) => `${p.ident} (${p.name})`).join(', ');
-    if (!procs.length) return this.reject([`no instrument approaches for ${dest.icao} in navdata`]);
+    if (!procs.length) return rej([`no instrument approaches for ${dest.icao} in navdata`]);
     const raw = identRaw?.trim().toUpperCase() ?? '';
-    let proc = raw
+    const proc = raw
       ? (procs.find((p) => p.ident === raw) ??
         (() => {
           const m = procs.filter((p) => wordsMatchApproach(raw, p.name));
@@ -456,11 +504,19 @@ export class AtcEngine {
         ? procs.find((p) => p.ident === plan.approach!.ident.toUpperCase())
         : undefined;
     if (!proc)
-      return this.reject([
+      return rej([
         raw
           ? `no single approach at ${dest.icao} matches "${identRaw}"; published: ${list}`
           : `no approach filed; ask which one the pilot wants. Published: ${list}`,
       ]);
+    return { plan, t, nav, owner, dest, proc };
+  }
+
+  clearApproach(identRaw: string | null = null): IssueOutcome {
+    const sel = this.selectApproach(identRaw);
+    if ('rejected' in sel) return sel.rejected;
+    const { plan, t, nav, owner, dest, proc } = sel;
+    const { snapshot } = this.world.flight();
     const live = this.live('approach');
     const liveSlot = live?.slots['approach'];
     if (live && liveSlot?.kind === 'approach' && liveSlot.ident === proc.ident)
@@ -495,12 +551,14 @@ export class AtcEngine {
       start = starts.find((x) => x.fix === this.missed!.holdFix);
       fromMissed = !!start;
     }
-    if (!start)
-      return this.reject([
-        `no published start of ${proc.name} (${starts.map((x) => x.fix).join(', ')}) is on the cleared route ahead${
-          this.missed?.holdFix ? ` or at the missed-approach hold ${this.missed.holdFix}` : ''
-        }; joining it elsewhere needs vectors or an off-route direct, which need MVA/MEA data (not imported yet)`,
-      ]);
+    if (!start) {
+      const why = `no published start of ${proc.name} (${starts.map((x) => x.fix).join(', ')}) is on the cleared route ahead${
+        this.missed?.holdFix ? ` or at the missed-approach hold ${this.missed.holdFix}` : ''
+      }`;
+      // Joining elsewhere needs radar vectors, which need imported MVA charts.
+      if (this.world.mva?.()?.isEmpty === false) return this.vectorsToFinal(proc.ident);
+      return this.reject([`${why}; vectors need imported FAA MVA charts (none imported)`]);
+    }
     const g = resolveApproach(nav, dest, proc.ident, start.transition);
     if (!g.approach) return this.reject([g.issue ?? `${proc.ident}: geometry unavailable`]);
     const geom = g.approach;
@@ -552,8 +610,150 @@ export class AtcEngine {
       start: start.fix,
       radarKhz: this.txKhz(t),
       startPassed: fromMissed,
+      final: null,
     };
+    this.vec = null;
     this.missed = null;
+    return { ok: true, clearance: c, reissued: false };
+  }
+
+  /**
+   * Vectors to the final approach course (D-025). Needs imported MVA charts
+   * covering the whole path and the simulator's magnetic variation. Either the
+   * intercept and approach clearance at once ("four miles from SWANE, turn
+   * left heading 120, maintain 2000 until established on the final approach
+   * course, cleared RNAV runway 14 approach"), or a positioning heading first
+   * ("turn right heading 270, descend and maintain 2000, vectors for ...");
+   * tick() then turns the aircraft to intercept. `fromTick`: re-plan only, no
+   * new positioning heading unless the aircraft is moving away from it.
+   */
+  vectorsToFinal(identRaw: string | null = null, fromTick = false): IssueOutcome {
+    const sel = this.selectApproach(identRaw);
+    if ('rejected' in sel) return sel.rejected;
+    const { plan, t, nav, owner, dest, proc } = sel;
+    const mva = this.world.mva?.() ?? null;
+    const magVar = t.motion.magVarDeg;
+    const reasons: string[] = [];
+    if (!mva || mva.isEmpty)
+      reasons.push('vectors need imported FAA MVA charts; none are imported');
+    if (magVar === null)
+      reasons.push('the simulator reports no magnetic variation; headings cannot be assigned');
+    if (reasons.length || !mva || magVar === null) return this.reject(reasons);
+
+    const approach: Extract<Slot, { kind: 'approach' }> = {
+      kind: 'approach',
+      airport: dest.icao,
+      ident: proc.ident,
+      name: proc.name,
+    };
+    const liveAppr = this.live('approach');
+    const ls = liveAppr?.slots['approach'];
+    // Same request again (e.g. the model repeating a tool call): same words. A
+    // clearance via a published fix is replaced: the pilot asked for vectors.
+    if (
+      !fromTick &&
+      liveAppr &&
+      ls?.kind === 'approach' &&
+      ls.ident === proc.ident &&
+      this.appr?.id === liveAppr.id &&
+      this.appr.final
+    )
+      return this.reissue(liveAppr);
+    const liveHdg = this.live('heading');
+    if (!fromTick && this.vec?.procIdent === proc.ident && liveHdg) return this.reissue(liveHdg);
+
+    const g = resolveApproach(nav, dest, proc.ident, null);
+    if (!g.approach) return this.reject([g.issue ?? `${proc.ident}: geometry unavailable`]);
+    const vpa =
+      approachParts(proc)
+        .final.map((l) => l.verticalAngleDeg)
+        .find((v): v is number => v !== null) ?? null;
+    const fc = finalCourse(g.approach, vpa === null ? null : Math.abs(vpa));
+    if (typeof fc === 'string') return this.reject([fc]);
+    const pos: LatLon = { lat: t.position.latDeg, lon: t.position.lonDeg };
+    const vp = planVectorsToFinal(pos, fc, magVar, mva);
+    if (typeof vp === 'string') return this.reject([vp]);
+    const curMag = t.motion.headingMagDeg ?? normalizeDeg(t.motion.headingTrueDeg - magVar);
+    const heading: Extract<Slot, { kind: 'heading' }> = {
+      kind: 'heading',
+      deg: vp.step.headingMagDeg,
+      turn: turnTo(curMag, vp.step.headingMagDeg),
+    };
+    const notes = [
+      `MVA ${vp.mvaFt} ft on the vector path, FAF ${fc.faf.ident} ${fc.faf.altFt} ft, joins ${vp.step.joinNm.toFixed(1)} nm outside the FAF`,
+      ...vp.notes,
+    ];
+    const altNow = t.position.altIndicatedFt;
+    const supersede = (kinds: Clearance['kind'][]): void => {
+      for (const c of this.clearances)
+        if (
+          kinds.includes(c.kind) &&
+          c.status !== 'cancelled' &&
+          c.status !== 'complied' &&
+          c.status !== 'superseded'
+        )
+          c.status = 'superseded';
+    };
+
+    if (vp.step.kind === 'intercept') {
+      const alt: Extract<Slot, { kind: 'altitude' }> = { kind: 'altitude', ft: vp.altFt };
+      supersede(['heading', 'approach', 'direct']);
+      const say = renderVectorApproach(
+        plan.callsign,
+        { fix: fc.faf.ident, distNm: distanceNm(pos, fc.faf) },
+        heading,
+        alt,
+        altNow,
+        approach,
+      );
+      const c = this.add(
+        'approach',
+        owner,
+        { heading, altitude: alt, approach },
+        ['heading', 'altitude', 'approach'],
+        say,
+        notes,
+      );
+      this.appr = {
+        id: c.id,
+        geom: g.approach,
+        start: fc.faf.ident,
+        radarKhz: this.txKhz(t),
+        startPassed: false,
+        final: fc,
+      };
+      this.vec = null;
+      this.missed = null;
+      return { ok: true, clearance: c, reissued: false };
+    }
+
+    const turnPoint = vp.step.turnPoint;
+    if (fromTick && this.vec) {
+      const d = distanceNm(pos, this.vec.turnPoint);
+      this.vec.closestNm = Math.min(this.vec.closestNm, d);
+      if (d <= this.vec.closestNm + REVECTOR_NM) return this.reject(['continuing present vector']);
+    }
+    const alt: Extract<Slot, { kind: 'altitude' }> | null =
+      this.active().altitudeFt === vp.altFt ? null : { kind: 'altitude', ft: vp.altFt };
+    supersede(['heading', 'approach', 'direct']);
+    const slots: Record<string, Slot> = { heading, for: approach };
+    if (alt) slots['altitude'] = alt;
+    const say = renderVector(plan.callsign, heading, alt, altNow, approach);
+    const c = this.add(
+      'heading',
+      owner,
+      slots,
+      alt ? ['heading', 'altitude'] : ['heading'],
+      say,
+      notes,
+    );
+    this.appr = null;
+    this.vec = {
+      procIdent: proc.ident,
+      issuedBy: owner,
+      turnPoint,
+      closestNm: distanceNm(pos, turnPoint),
+    };
     return { ok: true, clearance: c, reissued: false };
   }
 
@@ -620,6 +820,7 @@ export class AtcEngine {
     const m = this.add('missed_approach', owner, slots, handoff ? ['frequency'] : [], say, notes);
     this.missed = { approachId: c.id, holdFix: hold, altFt };
     this.appr = null;
+    this.vec = null;
     return { ok: true, clearance: m, reissued: false };
   }
 
@@ -660,9 +861,26 @@ export class AtcEngine {
       [...this.clearances]
         .reverse()
         .find((c) => c.kind === k && c.status !== 'superseded' && c.status !== 'cancelled');
-    const alt = live('altitude');
+    const isLive = (c: Clearance): boolean => c.status !== 'superseded' && c.status !== 'cancelled';
+    // Latest live altitude: an altitude assignment, a vector or an approach clearance carrying one.
+    const alt = [...this.clearances]
+      .reverse()
+      .find(
+        (c) =>
+          (c.kind === 'altitude' || c.kind === 'heading' || c.kind === 'approach') &&
+          isLive(c) &&
+          c.slots['altitude']?.kind === 'altitude',
+      );
     const direct = live('direct');
     const altSlot = (alt ?? ifr)?.slots['altitude'];
+    const hdgC = [...this.clearances]
+      .reverse()
+      .find(
+        (c) => (c.kind === 'heading' || c.kind === 'approach' || c.kind === 'direct') && isLive(c),
+      );
+    const hdgSlot = hdgC?.slots['heading'];
+    const established =
+      hdgC?.kind === 'approach' && this.appr?.id === hdgC.id && this.appr.startPassed;
     const dep = ifr?.slots['departure'];
     const ap = live('approach');
     const apSlot = ap?.slots['approach'];
@@ -680,6 +898,7 @@ export class AtcEngine {
           (this.live('landing') ?? this.live('takeoff'))?.slots['runway'] as
             { ident: string } | undefined
         )?.ident ?? null,
+      headingDeg: hdgSlot?.kind === 'heading' && !established ? hdgSlot.deg : null,
       approach:
         apSlot?.kind === 'approach'
           ? { name: apSlot.name, fix: until?.kind === 'fix' ? until.ident : null }
@@ -700,6 +919,10 @@ export class AtcEngine {
       a.squawk ? `squawk ${a.squawk}` : null,
       a.departureFreqKhz !== null ? `departure ${slotText(ifr.slots['departure']!)}` : null,
       a.directTo ? `cleared direct ${a.directTo}` : null,
+      a.headingDeg !== null ? `assigned heading ${String(a.headingDeg).padStart(3, '0')}` : null,
+      this.vec
+        ? `vectoring for ${this.vec.procIdent} (the engine turns the aircraft to final)`
+        : null,
     ].filter(Boolean);
     const pending = this.clearances.at(-1);
     if (
@@ -710,7 +933,7 @@ export class AtcEngine {
       parts.push(`awaiting readback of ${pending.kind}`);
     if (a.approach)
       parts.push(
-        `cleared ${a.approach.name} approach${a.approach.fix ? ` (maintain assigned altitude until ${a.approach.fix})` : ''}`,
+        `cleared ${a.approach.name} approach${a.approach.fix ? ` (maintain assigned altitude until ${a.approach.fix})` : this.appr?.final && !this.appr.startPassed ? ' (maintain assigned altitude until established on the final approach course)' : ''}`,
       );
     else if (this.missed)
       parts.push(
@@ -981,7 +1204,16 @@ export class AtcEngine {
       const n = snapshot?.nextWaypoint
         ? plan.waypoints.findIndex((w, k) => k > 0 && w.ident === snapshot.nextWaypoint)
         : -1;
-      if (
+      if (ap.final) {
+        // Vectored: established on the final approach course.
+        if (
+          establishedOnFinal(pos, t.motion.trackTrueDeg, ap.final) ||
+          (phase !== null &&
+            ON_APPROACH_PHASES.has(phase) &&
+            plan.approach?.ident === ap.geom.ident)
+        )
+          ap.startPassed = true;
+      } else if (
         (f && distanceNm(pos, f) <= START_FIX_PASSED_NM) ||
         (i >= 0 && n > i) ||
         (phase !== null && ON_APPROACH_PHASES.has(phase))
@@ -1054,6 +1286,61 @@ export class AtcEngine {
       }
     }
 
+    // Vectors in progress: turn to intercept when the geometry allows (or re-vector).
+    const radar = RADAR_ROLES.has(owner.role ?? '');
+    if (
+      this.vec &&
+      !live &&
+      radar &&
+      owner.facilityKey === this.vec.issuedBy.facilityKey &&
+      !this.awaitingReadback(now) &&
+      !this.pendingHandoff()
+    ) {
+      const r = this.vectorsToFinal(this.vec.procIdent, true);
+      if (r.ok)
+        return [
+          {
+            ...this.task(
+              r.clearance.kind === 'approach' ? 'approach.vectors.intercept' : 'approach.vectors',
+              owner,
+              r.clearance.say,
+              now,
+              true,
+            ),
+            expiresAtMs: now + HANDOFF_TTL_MS,
+          },
+        ];
+      const why = r.reasons.join('; ');
+      if (why !== 'continuing present vector') this.noteOnce(`vectors: ${why}`);
+    }
+
+    // Filed approach without a transition: vectors to final, once, near the destination.
+    if (
+      plan.approach &&
+      !plan.approach.transition &&
+      !live &&
+      !this.vec &&
+      !this.missed &&
+      !this.handoffs.has('vectors.auto') &&
+      radar &&
+      this.worked?.facilityKey === owner.facilityKey &&
+      !this.pendingHandoff()
+    ) {
+      const dest = nav.airport(plan.destination);
+      if (dest && distanceNm(pos, dest) <= VECTORS_START_NM) {
+        this.handoffs.add('vectors.auto');
+        const r = this.vectorsToFinal(null);
+        if (r.ok)
+          return [
+            {
+              ...this.task('approach.vectors', owner, r.clearance.say, now, true),
+              expiresAtMs: now + HANDOFF_TTL_MS,
+            },
+          ];
+        this.note(`vectors to final not started: ${r.reasons.join('; ')}`);
+      }
+    }
+
     // Proactive approach clearance for the filed approach, once, near its start.
     if (
       plan.approach?.transition &&
@@ -1085,7 +1372,13 @@ export class AtcEngine {
   private onProcedure(): boolean {
     const last = [...this.clearances]
       .reverse()
-      .find((c) => c.kind === 'altitude' || c.kind === 'approach' || c.kind === 'missed_approach');
+      .find(
+        (c) =>
+          c.kind === 'altitude' ||
+          c.kind === 'heading' ||
+          c.kind === 'approach' ||
+          c.kind === 'missed_approach',
+      );
     if (!last) return false;
     if (last.kind === 'missed_approach') return true;
     return (
@@ -1252,6 +1545,39 @@ export class AtcEngine {
     c.status = c.required.length ? 'transmitted' : 'read_back_ok';
     c.issuedAtMs = this.world.nowMs();
     return { ok: true, clearance: c, reissued: true };
+  }
+
+  /** A clearance is waiting for its readback. */
+  private awaitingReadback(now: number): boolean {
+    const last = this.clearances.at(-1);
+    return (
+      !!last &&
+      (last.status === 'transmitted' || last.status === 'read_back_incorrect') &&
+      now - last.issuedAtMs < PENDING_READBACK_MS
+    );
+  }
+
+  private noteOnce(msg: string): void {
+    if (this.notes.at(-1) !== msg) this.note(msg);
+  }
+
+  /**
+   * Highest MVA over the next few minutes on the present track (or the
+   * assigned heading), null when no imported chart covers all of it.
+   */
+  private mvaAhead(t: NormalizedTelemetry): { floorFt: number } | null {
+    const mva = this.world.mva?.();
+    if (!mva || mva.isEmpty) return null;
+    const pos: LatLon = { lat: t.position.latDeg, lon: t.position.lonDeg };
+    const hdg = this.active().headingDeg;
+    const mv = t.motion.magVarDeg;
+    const dir =
+      hdg !== null && mv !== null
+        ? normalizeDeg(hdg + mv)
+        : (t.motion.trackTrueDeg ?? t.motion.headingTrueDeg);
+    const distNm = (Math.max(t.motion.gsKt ?? 0, 90) * MVA_LOOKAHEAD_MIN) / 60;
+    const r = mva.along(samplePath([pos, destination(pos, dir, distNm)]));
+    return r.floorFt === null ? null : { floorFt: r.floorFt };
   }
 
   private note(msg: string): void {

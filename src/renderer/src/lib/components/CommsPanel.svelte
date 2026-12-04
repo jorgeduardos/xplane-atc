@@ -244,14 +244,18 @@
             {#if a.approach}
               <dt class="text-dim">approach</dt>
               <dd>
-                {a.approach.name}{a.approach.fix ? ` via ${a.approach.fix}` : ''}{a.onProcedure
-                  ? ' · on procedure'
-                  : ''}
+                {a.approach.name}{a.approach.fix
+                  ? ` via ${a.approach.fix}`
+                  : ' via vectors'}{a.onProcedure ? ' · on procedure' : ''}
               </dd>
             {/if}
             {#if a.contact}
               <dt class="text-dim">contact</dt>
               <dd class="text-warn">{a.contact.name} {(a.contact.khz / 1000).toFixed(3)}</dd>
+            {/if}
+            {#if a.headingDeg !== null}
+              <dt class="text-dim">heading</dt>
+              <dd>{String(a.headingDeg).padStart(3, '0')}°</dd>
             {/if}
             {#if a.directTo}
               <dt class="text-dim">direct</dt>
