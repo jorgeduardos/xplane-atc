@@ -38,7 +38,10 @@ import type { MetarStore } from './weather';
 import { SettingsStore } from './settings';
 import type { SqliteUsageLedger } from './usage-store';
 
-const ROTATE_AFTER_MS = 55 * 60_000; // hard session cap is 60 min (OPENAI_INTEGRATION §13)
+// Hard session cap is 60 min (OPENAI_INTEGRATION §13): rotate after 50 min
+// when the channel is quiet, and in any case by 57 min.
+const ROTATE_AFTER_MS = 50 * 60_000;
+const ROTATE_BY_MS = 57 * 60_000;
 const MAX_RETRIES = 5;
 
 /** Node `ws` behind the core RealtimeSocket interface. Headers stay in main. */
@@ -61,6 +64,8 @@ export class AiService {
   readonly transcript = new Emitter<TranscriptEntry>();
   readonly audioOut = new Emitter<AtcAudioChunk>();
   readonly devLog = new Emitter<string>();
+  /** Per-turn model context, written to the session log file only. */
+  readonly trace = new Emitter<string>();
 
   private readonly settings: SettingsStore<AiSettings>;
   private pricing: PricingTable;
@@ -336,6 +341,8 @@ export class AiService {
   }
 
   private async open(): Promise<void> {
+    // Rotation or reconnect: ATC calls still queued go to the new session.
+    const carried = this.session?.takeTasks() ?? [];
     this.teardown('reconnecting');
     const s = this.settings.get();
     if (s.provider === 'openai' && !this.guard.allows()) {
@@ -353,6 +360,7 @@ export class AiService {
     this.lastError = null;
     this.provider = p;
     this.session = new AiSession(p, this.toolContext(), randomUUID, this.deps.staleAfterMs());
+    for (const { id: _id, ...t } of carried) this.session.enqueue(t);
     this.offs.push(
       p.state.on((st) => this.onState(st)),
       p.usage.on((u) => this.onUsage(u)),
@@ -363,6 +371,7 @@ export class AiService {
       }),
       p.audio.on((a) => this.audioOut.emit(a)),
       this.session.transcript.on((t) => this.transcript.emit(t)),
+      this.session.trace.on((line) => this.trace.emit(line)),
       this.session.turn.on((t) => {
         this.devLog.emit(`turn: ${t.result}${t.facility ? ` (${t.facility})` : ''}`);
         if (t.result === 'sent' && this.lastError?.startsWith('No microphone audio')) {
@@ -379,10 +388,12 @@ export class AiService {
     this.tickTimer = setInterval(() => {
       this.session?.tick();
       this.publishIfAtcChanged();
+      const age = this.conn.kind === 'ready' ? Date.now() - this.conn.openedAtMs : 0;
+      // Rotate at a quiet moment (nothing queued, nobody talking), at the latest near the cap.
       if (
         this.conn.kind === 'ready' &&
-        Date.now() - this.conn.openedAtMs > ROTATE_AFTER_MS &&
-        !this.session?.keyed()
+        !this.session?.keyed() &&
+        ((age > ROTATE_AFTER_MS && this.session?.quiet()) || age > ROTATE_BY_MS)
       ) {
         this.devLog.emit('rotating the AI session before the 60-minute limit');
         void this.open();
@@ -422,6 +433,7 @@ export class AiService {
     this.tickTimer = null;
     for (const off of this.offs) off();
     this.offs = [];
+    this.session?.dropTasks(); // never said: the engine cancels and re-plans them
     this.session?.dispose();
     this.session = null;
     this.provider?.close('closed');

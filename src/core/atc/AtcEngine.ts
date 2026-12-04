@@ -3,6 +3,8 @@ import { resolveApproach, type ApproachGeometry } from '../flightstate/context';
 import { altitudeFt, approachParts } from '../navdata/parsers/cifp';
 import type { NormalizedTelemetry } from '../../shared/telemetry';
 import type { NavDataRepository } from '../navdata/repository';
+import type { Procedure } from '../navdata/parsers/cifp';
+import type { MvaIndex } from '../mva/MvaIndex';
 import type { FlightPlan } from '../flightplan/types';
 import { keyOfName, wordsMatchApproach } from './approach';
 import { destination, distanceNm, normalizeDeg, type LatLon } from '../geo/geo';
@@ -13,6 +15,7 @@ import {
   samplePath,
   turnTo,
   type FinalCourse,
+  type VectorPlan,
 } from './vectors';
 import { airportFrequency, facilityFrequencyNear } from './handoffs';
 import {
@@ -90,6 +93,10 @@ export const APPROACH_CLEARANCE_NM = 15;
 export const TOWER_HANDOFF_FAF_NM = 3;
 /** Vectors to final for a filed approach without a transition: start this close to the destination. */
 export const VECTORS_START_NM = 25;
+/** Auto vectors wait (pilot stays on the filed route) while the first heading would be longer than this. */
+export const VECTORS_MAX_POSITION_LEG_NM = 12;
+/** ...but start regardless this close to the destination. */
+export const VECTORS_CLOSE_IN_NM = 12;
 /** Re-vector when the aircraft has gone this much farther from the turn point than its closest. */
 export const REVECTOR_NM = 2;
 /** Descents below the cleared altitude are checked against the MVA along this much flight time. */
@@ -117,6 +124,11 @@ export class AtcEngine {
   private clearances: Clearance[] = [];
   private seq = 0;
   private lastPilotTxMs = -Infinity;
+  /** Closest the filed route has brought the aircraft to the vector turn point (auto start). */
+  private vecWait: number | null = null;
+  /** ATC audio playing now, and when it last stopped (readback timer starts there). */
+  private atcSpeaking = false;
+  private lastAtcSpeechEndMs = -Infinity;
   private worked: IssuedBy | null = null;
   private alt = {
     forFt: null as number | null,
@@ -163,6 +175,9 @@ export class AtcEngine {
     this.clearances = [];
     this.worked = null;
     this.prompted.clear();
+    this.vecWait = null;
+    this.atcSpeaking = false;
+    this.lastAtcSpeechEndMs = -Infinity;
     this.handoffs.clear();
     this.aglSince = null;
     this.appr = null;
@@ -198,8 +213,20 @@ export class AtcEngine {
 
   issueIfrClearance(): IssueOutcome {
     const existing = this.ifr();
+    const tNow = this.world.telemetry();
+    const phaseNow = this.world.flight().phase;
+    if (
+      existing &&
+      tNow &&
+      (!tNow.state.onGround || (phaseNow !== null && !GROUND_PHASES.has(phaseNow)))
+    )
+      // Airborne: the departure clearance is history. Re-reading it (a model
+      // mistake seen in a live flight) would sound like a new clearance.
+      return this.reject([
+        'the IFR clearance was issued before departure; the aircraft is airborne',
+      ]);
     if (existing) {
-      // "Say again" / re-request: the same clearance, same squawk.
+      // "Say again" / re-request on the ground: the same clearance, same squawk.
       existing.status = 'transmitted';
       existing.issuedAtMs = this.world.nowMs();
       return { ok: true, clearance: existing, reissued: true };
@@ -671,17 +698,10 @@ export class AtcEngine {
     const liveHdg = this.live('heading');
     if (!fromTick && this.vec?.procIdent === proc.ident && liveHdg) return this.reissue(liveHdg);
 
-    const g = resolveApproach(nav, dest, proc.ident, null);
-    if (!g.approach) return this.reject([g.issue ?? `${proc.ident}: geometry unavailable`]);
-    const vpa =
-      approachParts(proc)
-        .final.map((l) => l.verticalAngleDeg)
-        .find((v): v is number => v !== null) ?? null;
-    const fc = finalCourse(g.approach, vpa === null ? null : Math.abs(vpa));
-    if (typeof fc === 'string') return this.reject([fc]);
     const pos: LatLon = { lat: t.position.latDeg, lon: t.position.lonDeg };
-    const vp = planVectorsToFinal(pos, fc, magVar, mva);
-    if (typeof vp === 'string') return this.reject([vp]);
+    const planned = this.planVectors(nav, dest, proc, pos, magVar, mva);
+    if (typeof planned === 'string') return this.reject([planned]);
+    const { g, fc, vp } = planned;
     const curMag = t.motion.headingMagDeg ?? normalizeDeg(t.motion.headingTrueDeg - magVar);
     const heading: Extract<Slot, { kind: 'heading' }> = {
       kind: 'heading',
@@ -725,7 +745,7 @@ export class AtcEngine {
       );
       this.appr = {
         id: c.id,
-        geom: g.approach,
+        geom: g,
         start: fc.faf.ident,
         radarKhz: this.txKhz(t),
         startPassed: false,
@@ -764,6 +784,65 @@ export class AtcEngine {
       closestNm: distanceNm(pos, turnPoint),
     };
     return { ok: true, clearance: c, reissued: false };
+  }
+
+  /** Final course and vector plan from `pos` for an approach; a string explains why not. */
+  private planVectors(
+    nav: NavDataRepository,
+    dest: Parameters<typeof resolveApproach>[1],
+    proc: Procedure,
+    pos: LatLon,
+    magVar: number,
+    mva: MvaIndex,
+  ):
+    | {
+        g: ApproachGeometry;
+        fc: FinalCourse;
+        vp: VectorPlan;
+      }
+    | string {
+    const r = resolveApproach(nav, dest, proc.ident, null);
+    if (!r.approach) return r.issue ?? `${proc.ident}: geometry unavailable`;
+    const g = r.approach;
+    const vpa =
+      approachParts(proc)
+        .final.map((l) => l.verticalAngleDeg)
+        .find((v): v is number => v !== null) ?? null;
+    const fc = finalCourse(g, vpa === null ? null : Math.abs(vpa));
+    if (typeof fc === 'string') return fc;
+    const vp = planVectorsToFinal(pos, fc, magVar, mva);
+    if (typeof vp === 'string') return vp;
+    return { g, fc, vp };
+  }
+
+  /**
+   * Start vectors now, or let the pilot keep flying the filed route? Now when
+   * a turn joins the final directly, the positioning leg is short, the
+   * aircraft is close in, or the route has stopped closing on the turn point.
+   * Otherwise one long heading would leave the pilot without a word for
+   * 15-20 minutes (seen in a live flight to KCLL RNAV 17 from the south-east).
+   */
+  private vectorsStartNow(pos: LatLon, distDestNm: number): boolean {
+    const plan = this.world.plan();
+    const nav = this.world.nav();
+    const t = this.world.telemetry();
+    const mva = this.world.mva?.() ?? null;
+    const dest = plan ? nav?.airport(plan.destination) : null;
+    const proc =
+      plan?.approach && nav
+        ? (nav.approaches(plan.destination).find((p) => p.ident === plan.approach!.ident) ?? null)
+        : null;
+    const magVar = t?.motion.magVarDeg ?? null;
+    // Without a plan to judge by, start now: vectorsToFinal reports why it can't.
+    if (!nav || !dest || !proc || !mva || mva.isEmpty || magVar === null) return true;
+    if (distDestNm <= VECTORS_CLOSE_IN_NM) return true;
+    const p = this.planVectors(nav, dest, proc, pos, magVar, mva);
+    if (typeof p === 'string') return true;
+    if (p.vp.step.kind === 'intercept') return true;
+    const d = distanceNm(pos, p.vp.step.turnPoint);
+    if (d <= VECTORS_MAX_POSITION_LEG_NM) return true;
+    this.vecWait = Math.min(this.vecWait ?? Infinity, d);
+    return d > this.vecWait + 1; // the route is taking the aircraft away from it
   }
 
   /**
@@ -973,6 +1052,49 @@ export class AtcEngine {
 
   // ---- monitoring -------------------------------------------------------------
 
+  /** The scheduler transmitted this task: its clearance's timers start now. */
+  taskDelivered(task: Pick<AtcTaskDraft, 'clearanceId'>): void {
+    const c = task.clearanceId ? this.clearances.find((x) => x.id === task.clearanceId) : null;
+    if (c && c.status === 'transmitted') c.issuedAtMs = this.world.nowMs();
+  }
+
+  /**
+   * The task was never said (expired off frequency, session restart,
+   * disconnect): the pilot never heard the clearance, so cancel it and re-arm
+   * its trigger. Vectors re-plan on the next tick.
+   */
+  taskDropped(task: Pick<AtcTaskDraft, 'clearanceId' | 'retryKey' | 'reason'>): void {
+    const c = task.clearanceId ? this.clearances.find((x) => x.id === task.clearanceId) : null;
+    if (c && c.status === 'transmitted' && c.readbacks.length === 0) {
+      c.status = 'cancelled';
+      this.note(`${task.reason} was never transmitted; cancelled`);
+      // Vectors: plan afresh on the next tick (-Infinity: never "continuing present vector").
+      if (c.kind === 'heading' && this.vec) this.vec.closestNm = -Infinity;
+      const ap = c.slots['approach'];
+      if (
+        c.kind === 'approach' &&
+        this.appr?.id === c.id &&
+        this.appr.final &&
+        ap?.kind === 'approach'
+      ) {
+        this.vec = {
+          procIdent: ap.ident,
+          issuedBy: c.issuedBy,
+          turnPoint: this.appr.final.faf,
+          closestNm: -Infinity,
+        };
+        this.appr = null;
+      }
+    }
+    if (task.retryKey) this.handoffs.delete(task.retryKey);
+  }
+
+  /** ATC audio started or stopped playing (from the window's playback reports). */
+  noteAtcSpeech(playing: boolean): void {
+    if (!playing && this.atcSpeaking) this.lastAtcSpeechEndMs = this.world.nowMs();
+    this.atcSpeaking = playing;
+  }
+
   notePilotTransmission(): void {
     this.lastPilotTxMs = this.world.nowMs();
     const o = this.world.owner();
@@ -996,14 +1118,16 @@ export class AtcEngine {
     if (!plan) return out;
     const cs = spokenCallsign(plan.callsign);
 
-    // No readback at all: one prompt.
+    // No readback at all: one prompt, 20 s after ATC finished speaking (the
+    // clearance is created before it is spoken, and speech takes ~10 s).
     const last = this.clearances.at(-1);
     if (
       last &&
       last.status === 'transmitted' &&
       last.readbacks.length === 0 &&
       this.lastPilotTxMs < last.issuedAtMs &&
-      now - last.issuedAtMs >= READBACK_PROMPT_AFTER_MS &&
+      !this.atcSpeaking &&
+      now - Math.max(last.issuedAtMs, this.lastAtcSpeechEndMs) >= READBACK_PROMPT_AFTER_MS &&
       !this.prompted.has(last.id)
     ) {
       this.prompted.add(last.id);
@@ -1120,7 +1244,15 @@ export class AtcEngine {
           this.handoffs.add('departure');
           const dep = ifr.slots['departure'];
           if (dep?.kind === 'frequency')
-            return this.handoff(owner, dep.khz, pos, 'departure', now, 'handoff.departure');
+            return this.handoff(
+              owner,
+              dep.khz,
+              pos,
+              'departure',
+              now,
+              'handoff.departure',
+              'departure',
+            );
           this.note('no departure frequency in the clearance; no departure handoff');
         }
       } else this.aglSince = null;
@@ -1140,7 +1272,7 @@ export class AtcEngine {
       const tx = t.radios.txSelect === 'com2' ? t.radios.com2.activeKhz : t.radios.com1.activeKhz;
       if (!f) this.note(`no approach frequency for ${dest.icao} in navdata; no arrival handoff`);
       else if (f.khz !== tx)
-        return this.handoff(owner, f.khz, dest, 'approach', now, 'handoff.arrival');
+        return this.handoff(owner, f.khz, dest, 'approach', now, 'handoff.arrival', 'arrival');
     }
 
     // 3. Facility boundary ahead (TRACON/center polygons from atc.dat).
@@ -1169,7 +1301,16 @@ export class AtcEngine {
           this.note(
             `no frequency for ${next.name} (${next.role}) tied to this area in navdata; no handoff`,
           );
-        else return this.handoff(owner, khz, ahead!, 'approach', now, 'handoff.boundary');
+        else
+          return this.handoff(
+            owner,
+            khz,
+            ahead!,
+            'approach',
+            now,
+            'handoff.boundary',
+            `boundary:${next.id}`,
+          );
       }
     }
 
@@ -1187,7 +1328,7 @@ export class AtcEngine {
       this.handoffs.add('ground');
       const f = airportFrequency(nav, dest.icao, ['ground']);
       if (!f) this.note(`no ground frequency for ${dest.icao} in navdata; no ground handoff`);
-      else return this.handoff(owner, f.khz, dest, 'approach', now, 'handoff.ground');
+      else return this.handoff(owner, f.khz, dest, 'approach', now, 'handoff.ground', 'ground');
     }
     return [];
   }
@@ -1244,6 +1385,7 @@ export class AtcEngine {
               r.clearance.required.length > 0,
             ),
             expiresAtMs: now + HANDOFF_TTL_MS,
+            clearanceId: r.clearance.id,
           },
         ];
     }
@@ -1268,7 +1410,15 @@ export class AtcEngine {
         const dest = nav.airport(plan.destination);
         const twr = airportFrequency(nav, plan.destination, ['tower']);
         if (twr && dest)
-          return this.handoff(owner, twr.khz, dest, 'approach', now, 'handoff.tower');
+          return this.handoff(
+            owner,
+            twr.khz,
+            dest,
+            'approach',
+            now,
+            'handoff.tower',
+            `tower:${ap.id}`,
+          );
         const ctaf = nav
           .frequencies(plan.destination)
           .find((f) => f.kind === 'unicom' && /CTAF/i.test(f.name));
@@ -1302,7 +1452,7 @@ export class AtcEngine {
       !live &&
       radar &&
       owner.facilityKey === this.vec.issuedBy.facilityKey &&
-      !this.awaitingReadback(now) &&
+      !this.awaitingAnswer(now) &&
       !this.pendingHandoff()
     ) {
       const r = this.vectorsToFinal(this.vec.procIdent, true);
@@ -1317,6 +1467,7 @@ export class AtcEngine {
               true,
             ),
             expiresAtMs: now + HANDOFF_TTL_MS,
+            clearanceId: r.clearance.id,
           },
         ];
       const why = r.reasons.join('; ');
@@ -1336,14 +1487,18 @@ export class AtcEngine {
       !this.pendingHandoff()
     ) {
       const dest = nav.airport(plan.destination);
-      if (dest && distanceNm(pos, dest) <= VECTORS_START_NM) {
+      const dd = dest ? distanceNm(pos, dest) : null;
+      if (dd !== null && dd <= VECTORS_START_NM && this.vectorsStartNow(pos, dd)) {
         this.handoffs.add('vectors.auto');
+        this.vecWait = null;
         const r = this.vectorsToFinal(null);
         if (r.ok)
           return [
             {
               ...this.task('approach.vectors', owner, r.clearance.say, now, true),
               expiresAtMs: now + HANDOFF_TTL_MS,
+              clearanceId: r.clearance.id,
+              retryKey: 'vectors.auto',
             },
           ];
         this.note(`vectors to final not started: ${r.reasons.join('; ')}`);
@@ -1369,6 +1524,8 @@ export class AtcEngine {
             {
               ...this.task('approach.clearance', owner, r.clearance.say, now, true),
               expiresAtMs: now + HANDOFF_TTL_MS,
+              clearanceId: r.clearance.id,
+              retryKey: 'approach.auto',
             },
           ];
         this.note(`approach clearance not issued: ${r.reasons.join('; ')}`);
@@ -1433,6 +1590,7 @@ export class AtcEngine {
     purpose: 'departure' | 'approach',
     now: number,
     reason: string,
+    retryKey?: string,
   ): AtcTaskDraft[] {
     const plan = this.world.plan()!;
     const to = this.world.ownerOf(khz, near);
@@ -1464,7 +1622,14 @@ export class AtcEngine {
     const say = renderContact(plan.callsign, contact, frequency);
     const c = this.add('frequency', from, { contact, frequency }, ['frequency'], say, []);
     this.worked = from; // add() set it; the pilot is still with `from` until check-in
-    return [{ ...this.task(reason, from, say, now, true), expiresAtMs: now + HANDOFF_TTL_MS }];
+    return [
+      {
+        ...this.task(reason, from, say, now, true),
+        expiresAtMs: now + HANDOFF_TTL_MS,
+        clearanceId: c.id,
+        ...(retryKey ? { retryKey } : {}),
+      },
+    ];
   }
 
   private pendingHandoff(): {
@@ -1586,6 +1751,16 @@ export class AtcEngine {
   }
 
   /** A clearance is waiting for its readback. */
+  /**
+   * Waiting for the pilot to answer the last clearance. Unlike
+   * awaitingReadback, a transmission after it counts even if the model did
+   * not record the readback, so vectoring never stalls on a missed tool call.
+   */
+  private awaitingAnswer(now: number): boolean {
+    const last = this.clearances.at(-1);
+    return !!last && this.awaitingReadback(now) && this.lastPilotTxMs < last.issuedAtMs;
+  }
+
   private awaitingReadback(now: number): boolean {
     const last = this.clearances.at(-1);
     return (

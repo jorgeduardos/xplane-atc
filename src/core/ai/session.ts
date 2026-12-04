@@ -16,6 +16,8 @@ export interface ControllerTask {
   say: string;
   expiresAtMs: number;
   expectReadback?: boolean;
+  clearanceId?: string;
+  retryKey?: string;
 }
 
 export interface PlaybackState {
@@ -37,6 +39,8 @@ export const RADAR_LOST_AFTER_MS = 10_000;
 export class AiSession {
   readonly transcript = new Emitter<TranscriptEntry>();
   readonly turn = new Emitter<{ result: EndResult; facility: string | null }>();
+  /** What the model was given each turn (context items, controller tasks), for the session log. */
+  readonly trace = new Emitter<string>();
   private readonly ptt = new PttStateMachine();
   private readonly log: TranscriptEntry[] = [];
   private tasks: ControllerTask[] = [];
@@ -73,6 +77,23 @@ export class AiSession {
     return [...this.tasks];
   }
 
+  /** Hand the queued tasks to a successor session (rotation); this one keeps none. */
+  takeTasks(): ControllerTask[] {
+    const t = this.tasks;
+    this.tasks = [];
+    return t;
+  }
+
+  /** Nothing in flight: channel clear, nothing queued. A session may rotate now. */
+  quiet(): boolean {
+    return this.tasks.length === 0 && this.channelClear(this.ctx.nowMs());
+  }
+
+  /** Disconnect: queued tasks will never be said. */
+  dropTasks(): void {
+    for (const t of this.takeTasks()) this.ctx.atc?.()?.taskDropped(t);
+  }
+
   // ---- inputs ---------------------------------------------------------------
 
   setPtt(source: PttSource, active: boolean): void {
@@ -86,6 +107,7 @@ export class AiSession {
   }
 
   setPlayback(p: PlaybackState): void {
+    if (p.playing !== this.playback.playing) this.ctx.atc?.()?.noteAtcSpeech(p.playing);
     this.playback = p;
   }
 
@@ -93,7 +115,7 @@ export class AiSession {
   sendText(text: string): EndResult {
     const ctx = this.turnContext();
     const r = this.provider.sendPilotText(text, ctx);
-    if (r === 'sent') this.ctx.atc?.()?.notePilotTransmission();
+    if (r === 'sent') this.pilotTransmitted();
     this.turn.emit({ result: r, facility: ctx.facility });
     return r;
   }
@@ -109,6 +131,8 @@ export class AiSession {
     this.watchRadar(now);
     for (const d of this.ctx.atc?.()?.tick() ?? [])
       if (!this.tasks.some((t) => t.reason === d.reason)) this.enqueue(d);
+    for (const t of this.tasks.filter((x) => x.expiresAtMs <= now))
+      this.ctx.atc?.()?.taskDropped(t);
     this.tasks = this.tasks.filter((t) => t.expiresAtMs > now);
     const next = this.tasks[0];
     if (!next || !this.channelClear(now)) return;
@@ -122,7 +146,10 @@ export class AiSession {
       respond: true,
     };
     const text = `[CONTROLLER TASK] facility=${next.facilityName}; reason=${next.reason}; say: "${next.say}"; expect_readback=${next.expectReadback ? 'true' : 'false'}`;
+    this.trace.emit(`task → ${text}`);
     const r = this.provider.requestControllerTransmission(text, ctx);
+    if (r === 'sent') this.ctx.atc?.()?.taskDelivered(next);
+    else this.ctx.atc?.()?.taskDropped(next);
     this.turn.emit({ result: r, facility: owner.name });
   }
 
@@ -137,13 +164,23 @@ export class AiSession {
   private keyUp(): void {
     this.lastUnkeyMs = this.ctx.nowMs();
     const ctx = this.turnContext();
+    this.trace.emit(`pilot turn context: ${ctx.items.slice(1).join(' | ')}`);
     const r = this.provider.endPilotTransmission(ctx);
     // Remember who the pilot is working, for proactive calls on that frequency.
     if (r === 'sent' && ctx.facility) {
       this.lastFacility = this.ownerNow();
-      this.ctx.atc?.()?.notePilotTransmission();
+      this.pilotTransmitted();
     }
     this.turn.emit({ result: r, facility: ctx.facility });
+  }
+
+  /**
+   * The pilot answered: a "how do you read?" queued while it was still
+   * talking (the timer ran out mid-readback) must not be said after it.
+   */
+  private pilotTransmitted(): void {
+    this.ctx.atc?.()?.notePilotTransmission();
+    this.tasks = this.tasks.filter((t) => t.reason !== 'readback_prompt');
   }
 
   private ownerNow(): FrequencyOwner | null {

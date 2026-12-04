@@ -192,6 +192,83 @@ describe('AiSession', () => {
     expect(k.s.pending()).toEqual([]);
   });
 
+  it('a readback prompt queued while the pilot was talking is dropped when it answers', () => {
+    const notes: string[] = [];
+    const k = setup({
+      notePilotTransmission: () => notes.push('pilot'),
+      stateTag: () => '[ATC STATE] test',
+      noteAtcSpeech: () => {},
+      tick: () => [],
+    });
+    k.setTel(k.fresh());
+    k.s.enqueue({
+      reason: 'readback_prompt',
+      facilityKey: 'k',
+      facilityName: 'n',
+      say: 'how do you read?',
+      expiresAtMs: Infinity,
+    });
+    k.s.setPtt('app', true);
+    k.s.audio(new Int16Array(960));
+    k.advance(1500);
+    k.s.setPtt('app', false);
+    expect(notes).toEqual(['pilot']);
+    expect(k.s.pending().map((t) => t.reason)).toEqual([]);
+  });
+
+  it('expired tasks are reported to the engine as never said', () => {
+    const dropped: string[] = [];
+    const k = setup({
+      taskDropped: (t: { reason: string }) => dropped.push(t.reason),
+      tick: () => [],
+    });
+    k.setTel(k.fresh());
+    k.s.enqueue({
+      reason: 'approach.vectors',
+      facilityKey: 'other',
+      facilityName: 'n',
+      say: 'y',
+      expiresAtMs: 0,
+    });
+    k.s.tick();
+    expect(dropped).toEqual(['approach.vectors']);
+  });
+
+  it('rotation hands queued tasks to the next session; disconnect drops them', () => {
+    const dropped: string[] = [];
+    const k = setup({
+      taskDropped: (t: { reason: string }) => dropped.push(t.reason),
+      tick: () => [],
+    });
+    k.s.enqueue({
+      reason: 'a',
+      facilityKey: 'k',
+      facilityName: 'n',
+      say: 'y',
+      expiresAtMs: Infinity,
+    });
+    expect(k.s.takeTasks().map((t) => t.reason)).toEqual(['a']);
+    expect(k.s.pending()).toEqual([]);
+    k.s.enqueue({
+      reason: 'b',
+      facilityKey: 'k',
+      facilityName: 'n',
+      say: 'y',
+      expiresAtMs: Infinity,
+    });
+    k.s.dropTasks();
+    expect(dropped).toEqual(['b']);
+  });
+
+  it('tells the engine when ATC audio starts and stops', () => {
+    const speech: boolean[] = [];
+    const k = setup({ noteAtcSpeech: (p: boolean) => speech.push(p), tick: () => [] });
+    k.s.setPlayback({ itemId: 'a', playedMs: 0, playing: true });
+    k.s.setPlayback({ itemId: 'a', playedMs: 100, playing: true });
+    k.s.setPlayback({ itemId: 'a', playedMs: 900, playing: false });
+    expect(speech).toEqual([true, false]);
+  });
+
   it('drops expired tasks', () => {
     const k = setup();
     k.setTel(k.fresh());
@@ -239,9 +316,12 @@ describe('AiSession', () => {
         expectReadback: true,
       },
     ];
+    const delivered: string[] = [];
     const k = setup({
       stateTag: () => '[ATC STATE] test',
       notePilotTransmission: () => noted++,
+      taskDelivered: (t: { reason: string }) => delivered.push(t.reason),
+      taskDropped: () => {},
       tick: () => {
         const d = drafts;
         drafts = [];
@@ -258,5 +338,6 @@ describe('AiSession', () => {
     k.s.tick();
     const task = k.p.calls.filter((c) => c[0] === 'task');
     expect((task[0]![1] as { text: string }).text).toContain('expect_readback=true');
+    expect(delivered).toEqual(['altitude.deviation']);
   });
 });

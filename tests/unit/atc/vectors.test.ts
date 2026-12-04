@@ -333,6 +333,61 @@ describe('vectors to final (engine)', () => {
     expect(tasks.map((t) => t.reason)).toContain('approach.vectors');
   });
 
+  it('auto vectors wait on the filed route while the first heading would be a long leg', () => {
+    // 14 nm east of the field, final from the west: the positioning leg would
+    // be ~28 nm (the live KCLL case: 20 minutes on one heading, no word from ATC).
+    const e = inbound(at(-20, 0), 270);
+    w.now += 1000;
+    expect(e.tick().map((t) => t.reason)).not.toContain('approach.vectors');
+    expect(e.active().headingDeg).toBeNull();
+    // Close in (within 12 nm of the field): start regardless.
+    const p = at(-15, 0);
+    w.t = tel({ com1: APP, lat: p.lat, lon: p.lon, alt: 3000, hdg: 270, ground: false });
+    w.now += 1000;
+    expect(e.tick().map((t) => t.reason)).toContain('approach.vectors');
+  });
+
+  it('a vector that was never transmitted is cancelled and issued again', () => {
+    const e = inbound(at(12, 6));
+    w.now += 1000;
+    const [t] = e.tick().filter((x) => x.reason === 'approach.vectors');
+    expect(t?.clearanceId).toBeDefined();
+    e.taskDropped(t!); // e.g. expired while the pilot was on another frequency
+    expect(e.all().find((c) => c.id === t!.clearanceId)?.status).toBe('cancelled');
+    w.now += 1000;
+    expect(e.tick().map((x) => x.reason)).toContain('approach.vectors');
+  });
+
+  it('vectoring continues once the pilot answered, even if no readback was recorded', () => {
+    const e = inbound(at(12, 6));
+    w.now += 1000;
+    e.tick();
+    w.now += 8000;
+    e.notePilotTransmission(); // readback the model failed to record
+    expect(e.all().at(-1)?.status).toBe('transmitted');
+    // Fly on toward the final: the intercept still comes.
+    let p = at(12, 6);
+    const reasons: string[] = [];
+    for (let i = 0; i < 400 && !reasons.includes('approach.vectors.intercept'); i++) {
+      const hdg = e.active().headingDeg ?? 90;
+      p = destination(p, hdg, (100 * 5) / 3600);
+      w.now += 5000;
+      w.t = tel({ com1: APP, lat: p.lat, lon: p.lon, alt: 2000, hdg, ground: false });
+      for (const x of e.tick()) {
+        reasons.push(x.reason);
+        e.notePilotTransmission();
+      }
+    }
+    expect(reasons).toContain('approach.vectors.intercept');
+  });
+
+  it('airborne: the IFR clearance is not read out again', () => {
+    const e = inbound(at(12, 6));
+    const r = e.issueIfrClearance();
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reasons.join()).toMatch(/airborne/);
+  });
+
   it('cleared direct ends vectoring', () => {
     const e = inbound(destination({ lat: -30, lon: -20.01 }, 90, 8), 270);
     e.vectorsToFinal(null);

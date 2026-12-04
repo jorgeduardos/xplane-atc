@@ -23,6 +23,7 @@ import {
   type SimSettings,
 } from '../shared/ipc';
 import { TelemetryService } from '../core/telemetry/TelemetryService';
+import { SessionLog } from './sessionLog';
 import { XPlaneWebAdapter } from '../core/sim/xplane/XPlaneWebAdapter';
 import { MockSimAdapter, MockScenarioSchema } from '../core/sim/mock/MockSimAdapter';
 import { ReplayAdapter } from '../core/sim/replay/ReplayAdapter';
@@ -54,6 +55,7 @@ const navdata = new NavDataManager(join(app.getPath('userData'), 'navdata.sqlite
 const flightPlans = new FlightPlanStore(join(app.getPath('userData'), 'flightplan.json'), navdata);
 const flightState = new FlightStateService(navdata);
 const userData = app.getPath('userData');
+const sessionLog = new SessionLog(join(userData, 'logs'));
 const mva = new MvaStore(join(userData, 'mva'));
 const secrets = new SecretStore(join(userData, 'openai-key.bin'));
 const ai = new AiService({
@@ -379,6 +381,11 @@ function wirePushes(): void {
   ai.transcript.on((t) => win?.webContents.send(IPC.aiTranscriptPush, t));
   ai.audioOut.on((a) => win?.webContents.send(IPC.aiAudioPush, a));
   ai.devLog.on((line) => win?.webContents.send(IPC.aiLogPush, line));
+  ai.devLog.on((line) => sessionLog.write('log', line));
+  ai.trace.on((line) => sessionLog.write('ctx', line));
+  ai.transcript.on((t) => {
+    if (t.final) sessionLog.write(t.role, `${t.facility ? `[${t.facility}] ` : ''}${t.text}`);
+  });
   telemetry.telemetry.on((t) => win?.webContents.send(IPC.telemetry, t));
   telemetry.status.on((s) => win?.webContents.send(IPC.status, s));
   let lastRaw = 0;

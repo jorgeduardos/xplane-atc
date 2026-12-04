@@ -117,6 +117,10 @@ export interface AtcTaskDraft {
   say: string;
   expiresAtMs: number;
   expectReadback: boolean;
+  /** Clearance this transmission delivers: its readback timer starts on delivery, and it is cancelled if never said. */
+  clearanceId?: string;
+  /** Engine trigger to re-arm when the transmission is never said (e.g. "handoff:arrival"). */
+  retryKey?: string;
 }
 
 export type IssueOutcome =

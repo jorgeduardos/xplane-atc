@@ -219,3 +219,17 @@ X-Plane's airport scenery (Global Airports apt.dat) can keep runway numbers that
 - **Radar frequencies.** Some approach frequencies exist only in an airport's apt.dat list, not in atc.dat; KCLL's "HOUSTON APP/DEP" 134.30 is one. Such a frequency is owned by `radar:<khz>`, which never equals an atc.dat facility id. The facility-boundary check therefore saw the pilot as outside the Houston TRACON and handed it to the TRACON, sometimes on the very frequency it was on. The engine then repeated "contact approach…" on every call.
   - **Membership.** A `radar:` owner now belongs to a facility when that facility publishes the frequency, or when its airspace contains the airport that publishes it.
   - **Same-frequency guard.** No handoff is ever issued to the pilot's current frequency or controller.
+
+### D-029 Delivery-aware ATC tasks, vector start timing, session log — Accepted (2026-12-04)
+From a live KDWH → FEPRA → KCLL flight, RNAV 17. Vectors began 25 nm south-east of the field with one 32 nm heading, and ATC was silent for 16 minutes. Then the model recited the departure clearance while the aircraft was airborne.
+- **Auto vectors start late enough.** A filed approach without a transition starts vectors within 25 nm only when one of these holds: a turn joins the final directly; the positioning leg is at most 12 nm; the aircraft is within 12 nm of the field; or the filed route has stopped closing on the turn point. Until then the pilot flies the filed route.
+- **Readback timer.** It starts when ATC audio stops playing, not when the engine creates the clearance.
+- **Queued prompts.** A queued "how do you read?" is dropped when the pilot transmits.
+- **Task delivery.**
+  - Engine tasks carry `clearanceId`/`retryKey`.
+  - On delivery, the clearance's timers restart.
+  - A task that is never said (expired, disconnect) cancels its clearance and re-arms its trigger. Vectors re-plan on the next tick.
+- **Session rotation.** Queued tasks carry over to the new session. Rotation happens after 50 min at a quiet moment, and by 57 min at the latest.
+- **Vector updates after a readback.** Vectoring waits for the pilot's answer, not for a recorded readback, so a readback the model fails to record cannot stall it.
+- **No airborne IFR re-read.** The engine refuses to re-issue the IFR clearance once airborne.
+- **Session log.** `userData/logs/ai-YYYY-MM-DD.log` records tool calls, errors, final transcripts and the context given to the model on each turn (state tag, controller tasks). It is local only.

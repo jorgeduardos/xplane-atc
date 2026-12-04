@@ -327,6 +327,17 @@ describe('compliance monitoring', () => {
     expect(t[0]!.facilityKey).toBe(GND.facilityKey);
   });
 
+  it('the 20 s readback window starts when ATC stops speaking', () => {
+    const e = engine();
+    e.issueIfrClearance();
+    e.noteAtcSpeech(true); // clearance being spoken for 15 s
+    expect(run(e, 15_000).filter((x) => x.reason === 'readback_prompt')).toEqual([]);
+    e.noteAtcSpeech(false);
+    // 25 s after issue but only 10 s after the speech ended: no prompt yet
+    expect(run(e, 10_000).filter((x) => x.reason === 'readback_prompt')).toEqual([]);
+    expect(run(e, 11_000).filter((x) => x.reason === 'readback_prompt')).toHaveLength(1);
+  });
+
   it('no prompt when the pilot transmitted after the clearance', () => {
     const e = engine();
     e.issueIfrClearance();
