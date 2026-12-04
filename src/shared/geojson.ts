@@ -23,6 +23,8 @@ export interface MapNavFeatures {
   runways: FeatureCollection;
   navaids: FeatureCollection;
   fixes: FeatureCollection;
+  /** Imported FAA MVA sectors (D-008): chart, sector, floorFt, label (hundreds of feet). */
+  mva: FeatureCollection;
   /** Some layers were thinned to their limit at this zoom. */
   truncated: boolean;
 }

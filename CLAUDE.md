@@ -49,6 +49,7 @@ npm run dev              # electron-vite dev (HMR)
 npm run build            # production bundles in out/
 npm test                 # vitest (no network, no sim)
 XPLANE_ROOT="$HOME/Library/Application Support/Steam/steamapps/common/X-Plane 12" npm test   # + installed-data checks
+MVA_DIR=~/Downloads/mva npm test   # + checks against the real FAA I90 MVA files
 npm run typecheck        # tsc (node side) + svelte-check (renderer)
 npm run probe:datarefs   # live sim DataRef probe → probe-report-*.json
 npm run dist:mac         # unsigned local DMG (personal use, D-015)

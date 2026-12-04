@@ -10,7 +10,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   AirportIdentSchema,
   AiTextSchema,
@@ -34,6 +34,7 @@ import { DEFAULT_REQUEST, FlightPlanStore } from './flightplan';
 import { FlightStateService } from './flightstate';
 import { AiService } from './ai';
 import { MetarStore } from './weather';
+import { MvaStore } from './mva';
 import { SecretStore } from './secrets';
 import { SqliteUsageLedger } from './usage-store';
 import { mapNavFeatures } from '../core/map/features';
@@ -53,6 +54,7 @@ const navdata = new NavDataManager(join(app.getPath('userData'), 'navdata.sqlite
 const flightPlans = new FlightPlanStore(join(app.getPath('userData'), 'flightplan.json'), navdata);
 const flightState = new FlightStateService(navdata);
 const userData = app.getPath('userData');
+const mva = new MvaStore(join(userData, 'mva'));
 const secrets = new SecretStore(join(userData, 'openai-key.bin'));
 const ai = new AiService({
   settingsPath: join(userData, 'ai-settings.json'),
@@ -290,7 +292,26 @@ function registerIpc(): void {
     const repo = navdata.repository();
     if (!r.success || !repo) return null;
     const { zoom, ...box } = r.data;
-    return mapNavFeatures(repo, box, zoom);
+    return mapNavFeatures(repo, box, zoom, mva.index());
+  });
+  handle(IPC.mvaList, () => mva.list());
+  handle(IPC.mvaImport, async () => {
+    if (!win) return { charts: mva.list(), errors: [] };
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Import FAA MVA charts (AIXM 5.1 XML)',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'FAA MVA AIXM', extensions: ['xml'] }],
+    });
+    const errors: string[] = [];
+    for (const p of r.canceled ? [] : r.filePaths.slice(0, 20)) {
+      const out = mva.importFile(p);
+      if (!out.ok) errors.push(`${basename(p)}: ${out.error}`);
+    }
+    return { charts: mva.list(), errors };
+  });
+  handle(IPC.mvaRemove, (_e, id) => {
+    if (typeof id === 'string') mva.remove(id);
+    return mva.list();
   });
   handle(IPC.mapPlan, () => flightState.planFeatures());
   handle(IPC.fsGet, () => ({ view: flightState.currentView(), recent: flightState.recent() }));

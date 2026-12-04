@@ -66,5 +66,6 @@ npm run probe:datarefs  # live sim
 | `unit/boundaries` | core/shared never import electron/main/renderer. The preload imports only electron and the zod-free contract |
 | `integration/record-replay` | mock → recorder → replay gives identical normalized telemetry. The mock scenario behaves as scripted |
 | `integration/installed-datarefs` (opt-in) | every catalogue DataRef exists in the installed sim with the expected type |
+| `tests/unit/mva` | XML reader (namespaces, entities, DTD refused), AIXM MVA parser (sectors, holes, lon/lat order, strict rejections), index (holes, highest of overlapping charts, uncovered paths, label points), store (import, dedupe, persist, remove, whole-file refusal). Opt-in `tests/integration/mva-faa.test.ts` with `MVA_DIR`: I90 FUS3/FUS5 parse whole (29/25 sectors), FOMAH 1700/3000, KDWH→FOMAH→KGLS fully covered |
 
 Playwright E2E is deferred to Phase 3, when there are user flows worth automating. Phase 1 was smoke-tested by launching the built app in mock mode and against an absent sim.

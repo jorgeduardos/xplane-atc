@@ -172,3 +172,11 @@ open basemap (e.g. Natural Earth) can be added later if wanted.
   - The check-in script lasts for the first two calls after a frequency change (a readback made after switching is not the check-in). It ends as soon as the new facility issues anything.
   - Engine notes are now shown on the Comms ATC card (D-021 promised this).
 - **Not yet:** vectors (MVA importer), holding instructions, "cleared straight-in", procedure-turn rules, cancel-IFR handling at non-towered fields, circling.
+
+### D-024 MVA import implementation — Accepted (2026-12-03)
+Implements D-008's importer:
+- **Parsing.** A minimal XML reader in `src/core/util/xml.ts`, with no new dependency. It refuses DTD and entity declarations, bounds nesting depth and file size, and matches elements by local name, ignoring namespace prefixes.
+- **Strictness.** The AIXM parser accepts only what the FAA files contain: minimumLimit in FT, reference MSL, CRS84, one surface and patch per sector, closed rings. Anything else rejects that sector, and the importer refuses a file with any rejected sector. Values are never repaired.
+- **Storage.** Each chart is stored as zod-validated JSON in `userData/mva/<sha256 prefix>.json`. Importing the same content twice is ignored. The source XML is read in place and never modified or copied. The navdata SQLite is a derived cache that is dropped on schema changes, so user imports are kept apart from it.
+- **Lookup.** The value at a point is the maximum over every imported chart, per D-008 (FOMAH = 3000 with FUS3 and FUS5). There is no value outside all charts. Along a path, any uncovered sample makes the whole path unusable.
+- **Age.** The panel warns when a chart was imported more than 365 days ago, a fixed value for now (D-008 asked for a user-set age).

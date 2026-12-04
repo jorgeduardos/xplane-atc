@@ -78,7 +78,8 @@ function calling.**
   - ☐ A second approach after a missed one is possible only when the missed hold is itself a starting fix. KGLS DELVE is not, so it needs vectors.
   - ☐ Holding instructions, straight-in/procedure-turn rules, cancel IFR at non-towered fields, circling.
 - ☑ Scope the FAA MVA import (D-008): format verified on the real Houston I90 FUS3/FUS5 files.
-- ☐ MVA importer (AIXM 5.1, holes, lon/lat order, zod-validated, tested on a synthetic fixture), MVA lookup along a projected path, map overlay.
+- ☑ MVA importer (D-024): FAA AIXM 5.1 XML (holes, CRS84 lon/lat, FT/MSL only, a file with any bad sector is refused whole), zod-validated store in `userData/mva/` (survives navdata rebuilds), lookup at a point and along a path (highest of all charts, null where uncovered), map overlay with a chart picker, import/remove panel. Synthetic fixture tests; opt-in check against the real I90 FUS3/FUS5 files (`MVA_DIR`).
+  - ☐ Not used by ATC yet: vectors and MVA-based descents are next.
 - ☐ Vectors to final: intercept heading and altitude ≥ MVA, "maintain until established, cleared … approach", heading compliance, re-vector or cancel. Only inside imported MVA coverage. Elsewhere, approach clearance via the published starting fix.
 
 ## Phase 6 — Realism and training

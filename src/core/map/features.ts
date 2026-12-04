@@ -1,6 +1,7 @@
 import type { BBox, LatLon } from '../geo/geo';
 import type { FlightContext } from '../flightstate/context';
 import { runwayGeom } from '../flightstate/context';
+import type { MvaIndex } from '../mva/MvaIndex';
 import type { NavDataRepository } from '../navdata/repository';
 import type {
   Feature,
@@ -37,7 +38,12 @@ export const MAP_LIMITS = {
 
 const AIRSPACE_CLASSES = ['B', 'C', 'D'];
 
-export function mapNavFeatures(repo: NavDataRepository, b: BBox, zoom: number): MapNavFeatures {
+export function mapNavFeatures(
+  repo: NavDataRepository,
+  b: BBox,
+  zoom: number,
+  mva: MvaIndex | null = null,
+): MapNavFeatures {
   const L = MAP_LIMITS;
   let truncated = false;
   const lim = <T>(rows: T[], n: number): T[] => {
@@ -108,6 +114,25 @@ export function mapNavFeatures(repo: NavDataRepository, b: BBox, zoom: number): 
     runways: fc(runways),
     navaids: fc(navaids),
     fixes: fc(fixes),
+    mva: fc(
+      zoom >= 6 && mva
+        ? mva.sectorsInBox(b).map(({ chart, sector, label }): Feature => ({
+            type: 'Feature',
+            geometry: {
+              type: 'Polygon',
+              coordinates: [ring(sector.exterior), ...sector.holes.map((h) => ring(h))],
+            },
+            properties: {
+              chart,
+              sector: sector.name,
+              floorFt: sector.floorFt,
+              label: String(Math.round(sector.floorFt / 100)),
+              labelLat: label.lat,
+              labelLon: label.lon,
+            },
+          }))
+        : [],
+    ),
     truncated,
   };
 }

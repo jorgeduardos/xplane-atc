@@ -20,6 +20,16 @@ export type { FlightPlan, FlightPlanRequest, AnyFlightEvent, FlightPhase };
 
 export type SimSource = 'xplane-web' | 'mock' | 'replay';
 
+/** An imported FAA MVA chart (D-008). */
+export interface MvaChartView {
+  id: string;
+  label: string;
+  version: string | null;
+  sourceFile: string;
+  sectors: number;
+  importedAtMs: number;
+}
+
 export type MockScenarioId = 'kdwh-departure' | 'kdwh-kgls-rnav14';
 
 export interface SimSettings {
@@ -190,6 +200,10 @@ export interface RendererApi {
   onFlightState(cb: (v: FlightStateView) => void): () => void;
   onFlightEvent(cb: (e: AnyFlightEvent) => void): () => void;
   getMapFeatures(req: MapFeaturesRequest): Promise<MapNavFeatures | null>;
+  getMvaCharts(): Promise<MvaChartView[]>;
+  /** Opens a file dialog in main; returns the charts and any per-file errors. */
+  importMvaCharts(): Promise<{ charts: MvaChartView[]; errors: string[] }>;
+  removeMvaChart(id: string): Promise<MvaChartView[]>;
   getMapPlan(): Promise<MapPlanFeatures>;
   onMapPlan(cb: (p: MapPlanFeatures) => void): () => void;
   // AI (the API key is write-only from here)
@@ -247,6 +261,9 @@ export const IPC = {
   fsView: 'push:flightstate',
   fsEvent: 'push:flight-event',
   mapFeatures: 'map:features',
+  mvaList: 'mva:list',
+  mvaImport: 'mva:import',
+  mvaRemove: 'mva:remove',
   mapPlan: 'map:plan',
   mapPlanPush: 'push:map-plan',
   aiStatus: 'ai:status',

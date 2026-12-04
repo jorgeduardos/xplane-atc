@@ -23,6 +23,7 @@
     route: '#f0c35b',
     approach: '#ff8c5a',
     trail: '#58d68d',
+    mva: '#e0a040',
   };
   const empty = (): FeatureCollection => ({ type: 'FeatureCollection', features: [] });
 
@@ -37,6 +38,9 @@
   let trail: Position[] = [];
   let lastTrailAt = 0;
   let reqSeq = 0;
+  /** MVA chart shown on the map (label), or null for none. */
+  let mvaChart = $state<string | null>(null);
+  let mvaCharts = $state<string[]>([]);
 
   function labelEl(text: string, cls: string): HTMLDivElement {
     const d = document.createElement('div');
@@ -62,7 +66,7 @@
     };
     if (box.maxLat - box.minLat > 30 || box.maxLon - box.minLon > 40) {
       note = 'Zoom in to show navigation data';
-      for (const id of ['airspaces', 'airports', 'runways', 'navaids', 'fixes'])
+      for (const id of ['airspaces', 'airports', 'runways', 'navaids', 'fixes', 'mva'])
         setData(id, empty());
       syncLabels([]);
       return;
@@ -80,6 +84,11 @@
     setData('runways', f.runways);
     setData('navaids', f.navaids);
     setData('fixes', f.fixes);
+    const mvaShown: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: f.mva.features.filter((x) => x.properties['chart'] === mvaChart),
+    };
+    setData('mva', mvaShown);
     const want: { key: string; text: string; cls: string; at: Position }[] = [];
     if (zoom >= 8)
       for (const a of f.airports.features.slice(0, 80))
@@ -108,7 +117,20 @@
             cls: 'fix',
             at: x.geometry.coordinates,
           });
+    if (zoom >= 8)
+      for (const x of mvaShown.features)
+        want.push({
+          key: `mva:${x.properties['chart']}:${x.properties['sector']}`,
+          text: String(x.properties['label']),
+          cls: 'mva',
+          at: [Number(x.properties['labelLon']), Number(x.properties['labelLat'])],
+        });
     syncLabels(want);
+  }
+
+  async function loadMvaCharts(): Promise<void> {
+    mvaCharts = (await window.atc.getMvaCharts()).map((c) => c.label);
+    if (mvaChart && !mvaCharts.includes(mvaChart)) mvaChart = null;
   }
 
   function syncLabels(want: { key: string; text: string; cls: string; at: Position }[]): void {
@@ -162,6 +184,7 @@
   }
 
   onMount(() => {
+    void loadMvaCharts();
     map = new maplibregl.Map({
       container: el,
       style: {
@@ -188,11 +211,23 @@
         'airports',
         'navaids',
         'fixes',
+        'mva',
         'route',
         'approach',
         'trail',
       ])
         m.addSource(id, { type: 'geojson', data: empty() as never });
+      m.addLayer({
+        id: 'mva-line',
+        type: 'line',
+        source: 'mva',
+        paint: {
+          'line-color': C.mva,
+          'line-width': 1,
+          'line-opacity': 0.6,
+          'line-dasharray': [4, 2],
+        },
+      });
       m.addLayer({
         id: 'airspaces-line',
         type: 'line',
@@ -341,6 +376,21 @@
       >
         {follow ? 'Following aircraft' : 'Follow aircraft'}
       </button>
+      {#if mvaCharts.length}
+        <select
+          class="rounded border border-edge bg-panel/90 px-1 py-1 text-dim"
+          title="FAA minimum vectoring altitudes (hundreds of feet MSL)"
+          value={mvaChart ?? ''}
+          onfocus={loadMvaCharts}
+          onchange={(e) => {
+            mvaChart = e.currentTarget.value || null;
+            void refreshNav();
+          }}
+        >
+          <option value="">MVA off</option>
+          {#each mvaCharts as c (c)}<option value={c}>MVA {c}</option>{/each}
+        </select>
+      {/if}
     </div>
     {#if note}<div class="rounded bg-panel/90 px-2 py-1 text-dim">{note}</div>{/if}
     {#if !app.telemetry}<div class="rounded bg-panel/90 px-2 py-1 text-dim">
@@ -379,6 +429,9 @@
   }
   :global(.map-label.route) {
     color: #f0c35b;
+  }
+  :global(.map-label.mva) {
+    color: #e0a040;
   }
   :global(.map-label.appr) {
     color: #ff8c5a;

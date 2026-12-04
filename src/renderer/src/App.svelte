@@ -6,6 +6,7 @@
   import SourcePanel from './lib/components/SourcePanel.svelte';
   import DevPanel from './lib/components/DevPanel.svelte';
   import NavDataPanel from './lib/components/NavDataPanel.svelte';
+  import MvaPanel from './lib/components/MvaPanel.svelte';
   import AirportPanel from './lib/components/AirportPanel.svelte';
   import FlightPlanPanel from './lib/components/FlightPlanPanel.svelte';
   import FlightStateCard from './lib/components/FlightStateCard.svelte';
@@ -55,7 +56,7 @@
       {/if}
     </div>
     <aside class="min-h-0 space-y-4 overflow-auto">
-      <FlightStateCard /><SourcePanel /><NavDataPanel />
+      <FlightStateCard /><SourcePanel /><NavDataPanel /><MvaPanel />
     </aside>
   </main>
 </div>
