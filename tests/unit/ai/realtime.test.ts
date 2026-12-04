@@ -4,6 +4,8 @@ import { PricingTableSchema } from '../../../src/core/ai/pricing';
 import type { RealtimeSocket, TranscriptEntry } from '../../../src/core/ai/provider';
 import { READ_TOOLS } from '../../../src/core/ai/tools/read';
 import { ToolRouter } from '../../../src/core/ai/tools/router';
+import type { ToolSpec } from '../../../src/core/ai/tools/types';
+import { z } from 'zod';
 import type { UsageRecord } from '../../../src/core/ai/usage';
 
 // Scripted fake server: no network. Event shapes follow the verified API
@@ -49,11 +51,11 @@ const PRICING = PricingTableSchema.parse({
   transcription: { tr: { perMinute: 0.6 } },
 });
 
-async function setup(opts: { allow?: () => boolean } = {}) {
+async function setup(opts: { allow?: () => boolean; tools?: ToolSpec[] } = {}) {
   let now = 1_000;
   let id = 0;
   let sock!: FakeSocket;
-  const router = new ToolRouter(READ_TOOLS, {
+  const router = new ToolRouter(opts.tools ?? READ_TOOLS, {
     nowMs: () => now,
     telemetry: () => null,
     flight: () => ({ phase: null, snapshot: null }),
@@ -132,7 +134,9 @@ describe('OpenAIRealtimeProvider', () => {
     const sock = s.sock();
     sock.sent = [];
     expect(s.p.beginPilotTransmission(null)).toBe(true);
-    s.p.appendPilotAudio(new Int16Array([1, -2, 3]));
+    const pcm = new Int16Array(2400);
+    pcm.set([1, -2, 3]);
+    s.p.appendPilotAudio(pcm);
     s.advance(1200);
     expect(s.p.endPilotTransmission(CTX)).toBe('sent');
     expect(sock.types()).toEqual([
@@ -143,9 +147,7 @@ describe('OpenAIRealtimeProvider', () => {
       'input_audio_buffer.commit',
       'response.create',
     ]);
-    expect(sock.sent[1]!['audio']).toBe(
-      Buffer.from(new Int16Array([1, -2, 3]).buffer).toString('base64'),
-    );
+    expect(sock.sent[1]!['audio']).toBe(Buffer.from(pcm.buffer).toString('base64'));
     expect(sock.sent[2]!['item']).toEqual({
       type: 'message',
       role: 'system',
@@ -166,11 +168,26 @@ describe('OpenAIRealtimeProvider', () => {
     expect(sock.types()).toEqual(['input_audio_buffer.clear', 'input_audio_buffer.clear']);
   });
 
+  it('PTT held with no microphone audio: clears the buffer, never commits (API needs 100 ms)', async () => {
+    const s = await setup();
+    await s.connected;
+    const sock = s.sock();
+    sock.sent = [];
+    s.p.beginPilotTransmission(null);
+    s.p.appendPilotAudio(new Int16Array(2399)); // 99.96 ms
+    s.advance(1500);
+    expect(s.p.endPilotTransmission(CTX)).toBe('no_audio');
+    expect(sock.types()).not.toContain('input_audio_buffer.commit');
+    expect(sock.types()).not.toContain('response.create');
+    expect(sock.types().at(-1)).toBe('input_audio_buffer.clear');
+  });
+
   it('no facility on frequency: commit as a note, no response', async () => {
     const s = await setup();
     await s.connected;
     s.sock().sent = [];
     s.p.beginPilotTransmission(null);
+    s.p.appendPilotAudio(new Int16Array(4800));
     s.advance(800);
     expect(s.p.endPilotTransmission({ ...CTX, respond: false })).toBe('note_only');
     expect(s.sock().types()).not.toContain('response.create');
@@ -220,6 +237,35 @@ describe('OpenAIRealtimeProvider', () => {
       response: { id: 'r1', status: 'completed', usage: null },
     });
     expect(sock.types()).toEqual(['conversation.item.create', 'response.create']);
+  });
+
+  it('a tool result with end_turn (correct readback) gets no follow-up response', async () => {
+    const quiet: ToolSpec = {
+      name: 'quiet',
+      class: 'read',
+      description: 'test',
+      args: z.object({}).strict(),
+      run: () => ({
+        ok: true,
+        data: { say: null },
+        end_turn: true,
+        meta: { at: '', sources: [], units: {} },
+      }),
+    } as never;
+    const s = await setup({ tools: [quiet] });
+    await s.connected;
+    const sock = s.sock();
+    s.p.sendPilotText('maintain 3000', CTX);
+    sock.server({ type: 'response.created', response: { id: 'r1' } });
+    sock.sent = [];
+    sock.server({
+      type: 'response.function_call_arguments.done',
+      call_id: 'c1',
+      name: 'quiet',
+      arguments: '{}',
+    });
+    sock.server({ type: 'response.done', response: { id: 'r1', usage: null } });
+    expect(sock.types()).toEqual(['conversation.item.create']); // output recorded, nothing spoken
   });
 
   it('caps tool rounds per turn', async () => {
@@ -287,6 +333,7 @@ describe('OpenAIRealtimeProvider', () => {
     await s.connected;
     const sock = s.sock();
     s.p.beginPilotTransmission(null);
+    s.p.appendPilotAudio(new Int16Array(24000));
     s.advance(3000);
     s.p.endPilotTransmission(CTX);
     sock.server({ type: 'input_audio_buffer.committed', item_id: 'u1' });

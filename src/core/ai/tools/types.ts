@@ -17,6 +17,12 @@ export interface ToolResult<T = unknown> {
   data?: T;
   unavailable?: { field: string; reason: UnavailableReason }[];
   error?: { code: string; message: string };
+  /**
+   * Nothing to say after this tool (e.g. a correct readback): the provider
+   * does not ask the model for a follow-up response, so it cannot fill the
+   * silence with "readback correct" or "thanks".
+   */
+  end_turn?: boolean;
   meta: { at: string; sources: DataSource[]; navCycle?: string; units: Record<string, string> };
 }
 

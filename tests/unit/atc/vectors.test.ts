@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { frequencyOwner, ownerForKhz } from '../../../src/core/ai/context';
 import { AtcEngine } from '../../../src/core/atc/AtcEngine';
+import { ATC_TOOLS } from '../../../src/core/ai/tools/atc';
+import { ToolRouter } from '../../../src/core/ai/tools/router';
 import type { AtcWorld, IssuedBy } from '../../../src/core/atc/types';
 import {
   finalFrame,
@@ -396,5 +398,32 @@ describe('vectors after a clearance via a published fix', () => {
     expect(e.active().approach?.fix).toBeNull();
     const again = e.vectorsToFinal(null);
     expect(again.ok && again.reissued).toBe(true);
+  });
+});
+
+describe('readback replies', () => {
+  it('a correct approach-clearance readback ends the turn silently; a wrong one is corrected', () => {
+    const e = inbound(at(10, 3));
+    e.vectorsToFinal(null);
+    const router = new ToolRouter(
+      ATC_TOOLS,
+      { nowMs: () => w.now, atc: () => e } as never,
+      new Set(['read', 'mutation']),
+    );
+    const wrong = JSON.parse(
+      router.execute(
+        'record_pilot_readback',
+        '{"heading_deg":130,"altitude_ft":2000,"approach":"RNAV 9"}',
+      ),
+    );
+    expect(wrong.end_turn).toBeUndefined();
+    expect(wrong.data.say).toBe(`${CS}, negative, turn right heading one two zero.`);
+    const ok = JSON.parse(
+      router.execute(
+        'record_pilot_readback',
+        '{"heading_deg":120,"altitude_ft":2000,"approach":"RNAV 9"}',
+      ),
+    );
+    expect(ok).toMatchObject({ ok: true, end_turn: true, data: { result: 'correct', say: null } });
   });
 });

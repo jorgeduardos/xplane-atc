@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CopyButton from './CopyButton.svelte';
   import { onMount, tick } from 'svelte';
   import { comms } from '../comms.svelte';
 
@@ -198,7 +199,12 @@
         >
           {comms.connected ? 'Disconnect' : conn === 'connecting' ? 'Connecting…' : 'Connect'}
         </button>
-        {#if s?.lastError}<p class="mt-2 text-xs break-words text-bad">{s.lastError}</p>{/if}
+        {#if s?.lastError}
+          <div class="mt-2 flex items-start gap-2">
+            <p class="flex-1 text-xs break-words text-bad">{s.lastError}</p>
+            <CopyButton text={s.lastError} />
+          </div>
+        {/if}
         {#if settingsMsg}<p class="mt-2 text-xs text-bad">{settingsMsg}</p>{/if}
         <p class="mt-2 text-[11px] text-dim">
           PTT: X-Plane <span class="num">sim/operation/intercom_ptt</span>, or hold
@@ -281,9 +287,12 @@
             {/each}
           </ul>
           {#if s.atc.notes.length}
-            <ul class="mt-2 space-y-0.5 border-t border-edge pt-1 text-[10px] text-dim">
-              {#each s.atc.notes.slice(-3).reverse() as n, i (i)}<li>· {n}</li>{/each}
-            </ul>
+            <div class="mt-2 flex items-start gap-2 border-t border-edge pt-1">
+              <ul class="flex-1 space-y-0.5 text-[10px] text-dim select-text">
+                {#each s.atc.notes.slice(-3).reverse() as n, i (i)}<li>· {n}</li>{/each}
+              </ul>
+              <CopyButton text={s.atc.notes.join('\n')} />
+            </div>
           {/if}
         {/if}
       </section>

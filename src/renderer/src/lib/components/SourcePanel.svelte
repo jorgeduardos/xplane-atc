@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CopyButton from './CopyButton.svelte';
   import { app } from '../state.svelte';
   import type { SimSource } from '../../../../shared/ipc';
 
@@ -187,7 +188,12 @@
           {#each app.status.typeMismatches as m (m)}<li>{m}</li>{/each}
         </ul>
       {/if}
-      {#if app.status.lastError}<p class="mt-2 break-words text-bad">{app.status.lastError}</p>{/if}
+      {#if app.status.lastError}
+        <div class="mt-2 flex items-start gap-2">
+          <p class="flex-1 break-words text-bad">{app.status.lastError}</p>
+          <CopyButton text={app.status.lastError} />
+        </div>
+      {/if}
     </section>
   {/if}
 </div>

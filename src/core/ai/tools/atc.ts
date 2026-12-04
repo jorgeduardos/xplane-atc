@@ -27,19 +27,23 @@ function unavailable(ctx: ToolContext): ToolResult {
 }
 
 const SPEAK =
-  'Transmit `say` exactly as written (you may add only filler such as "roger"). Do not change any number, fix or callsign.';
+  'Transmit `say` exactly as written, word for word. Add nothing before or after it (no "roger", "thanks", "got it", "readback correct").';
 
-function outcome(ctx: ToolContext, o: IssueOutcome): ToolResult {
-  if (!o.ok)
+function outcome(ctx: ToolContext, o: IssueOutcome, tool = 'clearance'): ToolResult {
+  if (!o.ok) {
+    engine(ctx)?.noteRefusal(tool, o.reasons);
     return {
       ok: false,
       error: { code: 'rejected', message: o.reasons.join('; ') },
-      data: {
-        reply:
-          'Tell the pilot "unable" (or "stand by"), briefly. Do not issue any other instruction instead.',
-      },
+      data: o.say
+        ? { say: o.say, instruction: SPEAK }
+        : {
+            reply:
+              'Tell the pilot "unable", briefly. Never say "stand by" for this: nothing will follow. Do not issue any other instruction instead.',
+          },
       meta: meta(ctx),
     };
+  }
   const c = o.clearance;
   return {
     ok: true,
@@ -98,7 +102,7 @@ export const ATC_TOOLS: ToolSpec[] = [
     args: NoArgs,
     run: (_a, ctx) => {
       const e = engine(ctx);
-      return e ? outcome(ctx, e.issueIfrClearance()) : unavailable(ctx);
+      return e ? outcome(ctx, e.issueIfrClearance(), 'IFR clearance') : unavailable(ctx);
     },
   }),
   spec({
@@ -113,7 +117,7 @@ export const ATC_TOOLS: ToolSpec[] = [
       .strict(),
     run: (a, ctx) => {
       const e = engine(ctx);
-      return e ? outcome(ctx, e.assignAltitude(a.altitude_ft)) : unavailable(ctx);
+      return e ? outcome(ctx, e.assignAltitude(a.altitude_ft), 'altitude') : unavailable(ctx);
     },
   }),
   spec({
@@ -132,7 +136,7 @@ export const ATC_TOOLS: ToolSpec[] = [
       .strict(),
     run: (a, ctx) => {
       const e = engine(ctx);
-      return e ? outcome(ctx, e.clearDirect(a.fix)) : unavailable(ctx);
+      return e ? outcome(ctx, e.clearDirect(a.fix), 'direct') : unavailable(ctx);
     },
   }),
   spec({
@@ -143,7 +147,7 @@ export const ATC_TOOLS: ToolSpec[] = [
     args: NoArgs,
     run: (_a, ctx) => {
       const e = engine(ctx);
-      return e ? outcome(ctx, e.clearTakeoff()) : unavailable(ctx);
+      return e ? outcome(ctx, e.clearTakeoff(), 'takeoff') : unavailable(ctx);
     },
   }),
   spec({
@@ -154,7 +158,7 @@ export const ATC_TOOLS: ToolSpec[] = [
     args: NoArgs,
     run: (_a, ctx) => {
       const e = engine(ctx);
-      return e ? outcome(ctx, e.clearLanding()) : unavailable(ctx);
+      return e ? outcome(ctx, e.clearLanding(), 'landing') : unavailable(ctx);
     },
   }),
   spec({
@@ -178,7 +182,7 @@ export const ATC_TOOLS: ToolSpec[] = [
       .strict(),
     run: (a, ctx) => {
       const e = engine(ctx);
-      return e ? outcome(ctx, e.clearApproach(a.approach || null)) : unavailable(ctx);
+      return e ? outcome(ctx, e.clearApproach(a.approach || null), 'approach') : unavailable(ctx);
     },
   }),
   spec({
@@ -200,7 +204,7 @@ export const ATC_TOOLS: ToolSpec[] = [
       .strict(),
     run: (a, ctx) => {
       const e = engine(ctx);
-      return e ? outcome(ctx, e.vectorsToFinal(a.approach || null)) : unavailable(ctx);
+      return e ? outcome(ctx, e.vectorsToFinal(a.approach || null), 'vectors') : unavailable(ctx);
     },
   }),
   spec({
@@ -211,7 +215,7 @@ export const ATC_TOOLS: ToolSpec[] = [
     args: NoArgs,
     run: (_a, ctx) => {
       const e = engine(ctx);
-      return e ? outcome(ctx, e.missedApproach()) : unavailable(ctx);
+      return e ? outcome(ctx, e.missedApproach(), 'missed approach') : unavailable(ctx);
     },
   }),
   spec({
@@ -311,8 +315,11 @@ export const ATC_TOOLS: ToolSpec[] = [
             ? { wrong: r.result.wrong, missing: r.result.missing }
             : {}),
           say: r.say,
-          instruction: r.say === null ? 'Readback is correct; no reply is needed.' : SPEAK,
+          instruction:
+            r.say === null ? 'Readback is correct. Say nothing: controllers stay silent.' : SPEAK,
         },
+        // A correct readback needs no reply (only IFR clearances get "readback correct").
+        ...(r.say === null ? { end_turn: true } : {}),
         meta: meta(ctx),
       };
     },

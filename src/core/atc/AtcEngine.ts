@@ -220,7 +220,16 @@ export class AtcEngine {
       if (!t.state.onGround || (phase !== null && !GROUND_PHASES.has(phase)))
         reasons.push('an IFR clearance is issued on the ground before departure');
     }
-    if (reasons.length || !plan || !nav || !owner || !t) return this.reject(reasons);
+    if (reasons.length || !plan || !nav || !owner || !t) {
+      // Tell the pilot why when it is something the pilot can fix.
+      const cs = this.callsignFor(plan, t);
+      const say = !plan
+        ? `${cs}, no flight plan on file for you. File your flight plan and call me back.`
+        : plan.flightRules !== 'IFR'
+          ? `${cs}, your flight plan on file is VFR, unable IFR clearance.`
+          : undefined;
+      return this.reject(reasons, say);
+    }
 
     const dep = nav.airport(plan.departure);
     const dest = nav.airport(plan.destination);
@@ -1626,8 +1635,25 @@ export class AtcEngine {
     return c;
   }
 
-  private reject(reasons: string[]): IssueOutcome {
-    return { ok: false, code: 'rejected', reasons: reasons.length ? reasons : ['not available'] };
+  private reject(reasons: string[], say?: string): IssueOutcome {
+    return {
+      ok: false,
+      code: 'rejected',
+      reasons: reasons.length ? reasons : ['not available'],
+      ...(say ? { say } : {}),
+    };
+  }
+
+  /** Spoken callsign: the filed one, else the simulator's tail number, else "Aircraft calling". */
+  private callsignFor(plan: { callsign: string } | null, t: NormalizedTelemetry | null): string {
+    const tail = t?.aircraft.tailNumber?.trim().toUpperCase() ?? '';
+    const cs = plan?.callsign ?? (/^[A-Z0-9]{2,8}$/.test(tail) ? tail : null);
+    return cs ? spokenCallsign(cs) : 'Aircraft calling';
+  }
+
+  /** A tool proposal the engine refused, shown with the engine notes (Comms card). */
+  noteRefusal(tool: string, reasons: string[]): void {
+    this.note(`${tool} refused: ${reasons.join('; ')}`);
   }
 
   private task(

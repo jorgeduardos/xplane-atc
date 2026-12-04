@@ -121,7 +121,7 @@ export class MockAiProvider implements AiProvider {
 
   /** Speak a clearance tool result: its exact `say`, or "unable". */
   private spoken(r: { ok: boolean; data?: any }, cs: string): string {
-    return r.ok && typeof r.data?.say === 'string' ? r.data.say : `${cs}, unable.`;
+    return typeof r.data?.say === 'string' ? r.data.say : `${cs}, unable.`;
   }
 
   private answer(text: string, items: string[] = []): string {

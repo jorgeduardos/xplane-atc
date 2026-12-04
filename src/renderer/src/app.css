@@ -26,6 +26,13 @@ body {
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
+/* Errors, warnings and logs stay selectable so they can be copied. */
+.text-bad,
+.text-warn,
+.select-text {
+  user-select: text;
+  cursor: text;
+}
 .num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;

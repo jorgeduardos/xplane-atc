@@ -39,6 +39,8 @@ export interface OpenAIRealtimeOptions {
   url?: string;
 }
 
+/** input_audio_buffer.commit needs at least 100 ms of audio (24 kHz PCM16). */
+const MIN_COMMIT_SAMPLES = 2400;
 const SAMPLE_RATE = 24000;
 
 /**
@@ -64,6 +66,8 @@ export class OpenAIRealtimeProvider implements AiProvider {
   private toolRounds = 0;
   private transmitting = false;
   private pttStartMs = 0;
+  /** PCM16 samples appended in the current transmission (24 kHz). */
+  private appendedSamples = 0;
   private pttBlocked = false;
   private lastPttSeconds = 0;
   private turnFacility: string | null = null;
@@ -137,6 +141,7 @@ export class OpenAIRealtimeProvider implements AiProvider {
     if (!this.ready()) return false;
     this.transmitting = true;
     this.pttStartMs = this.o.nowMs();
+    this.appendedSamples = 0;
     // The append itself is billed when a response consumes it; refuse audio up front when blocked.
     this.pttBlocked = !this.o.gate.allows();
     // The pilot is talking over ATC: drop any follow-up the cancelled response would have triggered.
@@ -156,6 +161,7 @@ export class OpenAIRealtimeProvider implements AiProvider {
 
   appendPilotAudio(pcm16: Int16Array): void {
     if (!this.transmitting || this.pttBlocked || !this.ready() || pcm16.length === 0) return;
+    this.appendedSamples += pcm16.length;
     this.send({ type: 'input_audio_buffer.append', audio: toBase64(pcm16) });
   }
 
@@ -168,6 +174,11 @@ export class OpenAIRealtimeProvider implements AiProvider {
     if (heldMs < MIN_PTT_MS) {
       this.send({ type: 'input_audio_buffer.clear' });
       return 'too_short';
+    }
+    // The API rejects a commit under 100 ms of audio; the mic never delivered it.
+    if (this.appendedSamples < MIN_COMMIT_SAMPLES) {
+      this.send({ type: 'input_audio_buffer.clear' });
+      return 'no_audio';
     }
     this.lastPttSeconds = heldMs / 1000;
     this.turnFacility = ctx.facility;
@@ -371,7 +382,8 @@ export class OpenAIRealtimeProvider implements AiProvider {
           type: 'conversation.item.create',
           item: { type: 'function_call_output', call_id: d.call_id, output },
         });
-        this.toolOutputPending = true;
+        // A tool with nothing to say (correct readback) ends the turn: no follow-up response.
+        if (!endsTurn(output)) this.toolOutputPending = true;
         return;
       }
       case 'response.done': {
@@ -463,4 +475,13 @@ function fromBase64(b64: string): Int16Array {
   const out = new Int16Array(even / 2);
   for (let i = 0; i < out.length; i++) out[i] = buf.readInt16LE(i * 2);
   return out;
+}
+
+/** The tool result asks for silence (`end_turn`); malformed output never does. */
+function endsTurn(output: string): boolean {
+  try {
+    return (JSON.parse(output) as { end_turn?: unknown }).end_turn === true;
+  } catch {
+    return false;
+  }
 }

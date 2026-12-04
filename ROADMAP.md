@@ -53,7 +53,7 @@ function calling.**
   - ☐ Input/output device selection (uses the OS defaults).
 - ☑ `OpenAIRealtimeProvider` (WebSocket from main; push-to-talk, no VAD) + `MockAiProvider` (offline, typed input, OS text-to-speech). ToolRouter with read tools only: aircraft state, flight plan, waypoint, airport, frequencies, approaches, controlling facility.
 - ☑ Static ATC prompt `atc-v1`. `[RADAR]` and `[FREQ]` system items per turn; no facility on the tuned frequency means no reply.
-- ☐ **Slice demo with the real API:** needs the user's OpenAI key. Offline equivalent passes: the mock answers "say altitude" and "how far to FOMAH" through the real tool router, with real navdata and sim data.
+- ◐ **Slice demo with the real API:** first live flight 2026-12-03 found the X-Plane PTT mic bug and filler/tone issues (D-026). needs the user's OpenAI key. Offline equivalent passes: the mock answers "say altitude" and "how far to FOMAH" through the real tool router, with real navdata and sim data.
 - ◐ Proactive transmissions: ControllerTask + half-duplex scheduler (PTT, 1.5 s post-unkey quiet, ATC audio playing, pilot on the facility's frequency, expiry). First policy row implemented: **radar contact lost** (airborne, telemetry stale > 10 s).
   - ☐ Altitude deviation moved to Phase 4: it needs an *assigned* altitude, which only exists once clearances do. The filed cruise altitude is not an ATC assignment.
 - ☑ Transcript panel (Comms tab). Usage panel (session/day/month cost, cost per connected hour, tokens, tool calls, unpriced records).
@@ -83,7 +83,7 @@ function calling.**
   - ☐ Heading compliance monitoring (the engine assigns headings but does not yet call "check heading").
   - ☐ Downwind/base vectoring pattern: today a wrong-side aircraft gets one positioning heading and then a base turn of up to ~160°.
   - ☐ Mock sim does not follow ATC headings, so in-app vectors are checked only up to the readback; the full sequence is covered by a unit test that flies the headings.
-- ☐ Vectors to final: intercept heading and altitude ≥ MVA, "maintain until established, cleared … approach", heading compliance, re-vector or cancel. Only inside imported MVA coverage. Elsewhere, approach clearance via the published starting fix.
+- ☑ Vectors to final (D-025): see above. ☐ heading compliance.
 
 ## Phase 6 — Realism and training
 - ☐ Multiple voices (per-facility sessions), radio FX (band-pass, static, squelch tail).

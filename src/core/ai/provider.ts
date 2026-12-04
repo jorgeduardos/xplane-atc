@@ -39,7 +39,14 @@ export interface BillingGate {
 }
 
 export type EndResult =
-  'sent' | 'too_short' | 'blocked' | 'not_transmitting' | 'not_connected' | 'note_only';
+  | 'sent'
+  | 'too_short'
+  /** PTT held, but (almost) no microphone audio arrived: nothing is sent. */
+  | 'no_audio'
+  | 'blocked'
+  | 'not_transmitting'
+  | 'not_connected'
+  | 'note_only';
 
 export interface AiProvider {
   readonly id: 'openai-realtime' | 'mock';

@@ -21,6 +21,8 @@ export class ToolRouter {
     specs: ToolSpec[],
     private readonly ctx: ToolContext,
     private readonly allowed: ReadonlySet<ToolClass> = new Set(['read']),
+    /** One line per call for the developer log (name, args, result or refusal reason). */
+    private readonly onCall: ((line: string) => void) | null = null,
   ) {
     for (const s of specs) {
       if (this.tools.has(s.name)) throw new Error(`duplicate tool ${s.name}`);
@@ -53,6 +55,14 @@ export class ToolRouter {
       atMs: this.ctx.nowMs(),
     });
     if (this.calls.length > 500) this.calls.splice(0, this.calls.length - 500);
+    if (this.onCall) {
+      const said = (r.data as { say?: unknown } | undefined)?.say;
+      const say = typeof said === 'string' ? ` say: "${said}"` : '';
+      const res = r.ok ? 'ok' : `${r.error?.code ?? 'error'}: ${r.error?.message ?? ''}`;
+      this.onCall(
+        `tool ${name.slice(0, 64)}(${argsRaw.slice(0, 200)}) → ${res.slice(0, 400)}${say}`,
+      );
+    }
     let out = JSON.stringify(r);
     if (out.length > MAX_TOOL_OUTPUT_CHARS)
       out = JSON.stringify(

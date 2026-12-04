@@ -108,6 +108,8 @@ export class AiService {
     deps.telemetry.commands.on((c) => {
       if ((PTT_COMMANDS as readonly string[]).includes(c.name))
         this.session?.setPtt('xplane', c.active);
+      // The window keys the microphone from the status (X-Plane PTT bypasses it).
+      this.publish();
     });
     deps.telemetry.telemetry.on(() => this.session?.tick());
     const ctx = this.toolContext();
@@ -307,7 +309,12 @@ export class AiService {
 
   private build(s: AiSettings): AiProvider | string {
     const ctx = this.toolContext();
-    this.router = new ToolRouter([...READ_TOOLS, ...ATC_TOOLS], ctx, new Set(['read', 'mutation']));
+    this.router = new ToolRouter(
+      [...READ_TOOLS, ...ATC_TOOLS],
+      ctx,
+      new Set(['read', 'mutation']),
+      (line) => this.devLog.emit(line),
+    );
     if (s.provider === 'mock') return new MockAiProvider(this.router, Date.now, randomUUID);
     if (s.provider !== 'openai') return 'AI is turned off in settings.';
     if (!this.deps.secrets.status().configured) return 'No OpenAI API key is saved.';
@@ -356,9 +363,18 @@ export class AiService {
       }),
       p.audio.on((a) => this.audioOut.emit(a)),
       this.session.transcript.on((t) => this.transcript.emit(t)),
-      this.session.turn.on((t) =>
-        this.devLog.emit(`turn: ${t.result}${t.facility ? ` (${t.facility})` : ''}`),
-      ),
+      this.session.turn.on((t) => {
+        this.devLog.emit(`turn: ${t.result}${t.facility ? ` (${t.facility})` : ''}`);
+        if (t.result === 'sent' && this.lastError?.startsWith('No microphone audio')) {
+          this.lastError = null;
+          this.publish();
+        }
+        if (t.result === 'no_audio') {
+          this.lastError =
+            'No microphone audio arrived while push-to-talk was held; nothing was sent. Check the microphone shown under the PTT button and the macOS microphone permission.';
+          this.publish();
+        }
+      }),
     );
     this.tickTimer = setInterval(() => {
       this.session?.tick();

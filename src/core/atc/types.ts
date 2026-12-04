@@ -121,4 +121,5 @@ export interface AtcTaskDraft {
 
 export type IssueOutcome =
   | { ok: true; clearance: Clearance; reissued: boolean }
-  | { ok: false; code: 'rejected'; reasons: string[] };
+  /** `say`: engine-rendered words for the pilot (e.g. "no flight plan on file"); absent = plain "unable". */
+  | { ok: false; code: 'rejected'; reasons: string[]; say?: string };
