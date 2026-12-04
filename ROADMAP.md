@@ -72,7 +72,9 @@ function calling.**
 ## Phase 5 — Instrument approaches
 - ☐ CIFP leg model (IF/TF/DF/CA/HM…), transitions, restrictions.
 - ☐ Approach clearance timing, IAF and FAF crossing, tower handoff, missed approach and holds.
-- ☐ Scope the FAA MVA import (D-008). Constrained vectoring only if it is verified.
+- ☑ Scope the FAA MVA import (D-008): format verified on the real Houston I90 FUS3/FUS5 files.
+- ☐ MVA importer (AIXM 5.1, holes, lon/lat order, zod-validated, tested on a synthetic fixture), MVA lookup along a projected path, map overlay.
+- ☐ Vectors to final: intercept heading and altitude ≥ MVA, "maintain until established, cleared … approach", heading compliance, re-vector or cancel. Only inside imported MVA coverage. Elsewhere, approach clearance via the published starting fix.
 
 ## Phase 6 — Realism and training
 - ☐ Multiple voices (per-facility sessions), radio FX (band-pass, static, squelch tail).

@@ -54,11 +54,24 @@ X-Plane ships ATC facility polygons with altitude bands, roles and frequencies.
 That is the best locally available source for "who owns this airspace", and it
 is cross-checked with apt.dat and NASR.
 
-### D-008 Radar vectoring — Accepted (disabled by default)
-No verified MVA data, so no vectoring for navigation. FAA MVA chart import is
-a Phase 5+ task to scope later. Training scenarios may define explicit
-sim-only vectoring areas.
+### D-008 Radar vectoring — Accepted (disabled until MVA data is imported); scoped 2026-12-03
+Vectoring for navigation needs verified MVA data. Training scenarios may define
+explicit sim-only vectoring areas, labeled as such.
 
+**FAA MVA data, scoped from real files** (Houston TRACON `I90_MVA_FUS3.xml` and
+`I90_MVA_FUS5.xml`, downloaded by the user from the FAA MVA/MIA page on 2026-12-03):
+- AIXM 5.1 `AIXMBasicMessage`. One `aixm:Airspace` per sector: `name` is the sector letter (A–Z, AA…), `minimumLimit uom="FT"`, `minimumLimitReference` `MSL`. There is no upper limit.
+- Geometry: one `gml:PolygonPatch` per sector, with an exterior ring and 0–12 interior rings (holes, filled by other sectors). Coordinates are `posList` in **lon lat** order (CRS84). Rings are closed. Up to about 2,700 vertices per sector.
+- Coverage: on a 3 nm grid within 60 nm of the TRACON center, both files tile completely: no gaps, no overlaps. Every KDWH→KGLS point falls in exactly one sector.
+- **No effective date in the file.** `validTime` begins `1980-01-01` (a placeholder), and `description` carries only a version (`I90_MVA_FUS3_2025_v1`). Currency must come from the FAA listing, entered or confirmed by the user at import.
+- **FUS3 and FUS5 differ.** FOMAH is 1,700 ft in FUS3 and 3,000 ft in FUS5 (sector S). That is consistent with FUS3/FUS5 being the 3 nm and 5 nm separation charts, but the file doesn't say so and it isn't verified.
+- Not for navigation (FAA). Read in place and never modified or redistributed (certification is void if modified).
+
+**Design:**
+1. The user imports the FAA MVA XML files they choose, into a navdata table with source file, version and import time.
+2. The engine uses the **higher of all imported charts** for a facility at each point, until there's a verified rule for when FUS3 applies.
+3. Vectors only where every sector the projected path crosses within 3 minutes has data, at or above its MVA. Elsewhere ATC falls back to clearances via the published approach starting fix.
+4. A warning when the import is older than a user-set age, since the FAA has no fixed update cycle.
 ### D-009 Realtime transport: WebSocket in main process — Accepted
 See OPENAI_INTEGRATION §1.
 
