@@ -241,6 +241,14 @@
               <dt class="text-dim">runway</dt>
               <dd>{a.runway}</dd>
             {/if}
+            {#if a.approach}
+              <dt class="text-dim">approach</dt>
+              <dd>
+                {a.approach.name}{a.approach.fix ? ` via ${a.approach.fix}` : ''}{a.onProcedure
+                  ? ' · on procedure'
+                  : ''}
+              </dd>
+            {/if}
             {#if a.contact}
               <dt class="text-dim">contact</dt>
               <dd class="text-warn">{a.contact.name} {(a.contact.khz / 1000).toFixed(3)}</dd>
@@ -268,6 +276,11 @@
               </li>
             {/each}
           </ul>
+          {#if s.atc.notes.length}
+            <ul class="mt-2 space-y-0.5 border-t border-edge pt-1 text-[10px] text-dim">
+              {#each s.atc.notes.slice(-3).reverse() as n, i (i)}<li>· {n}</li>{/each}
+            </ul>
+          {/if}
         {/if}
       </section>
     {/if}

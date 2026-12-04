@@ -158,6 +158,41 @@ export const ATC_TOOLS: ToolSpec[] = [
     },
   }),
   spec({
+    name: 'clear_approach',
+    class: 'mutation',
+    description:
+      'Approach or center only: clear the aircraft for an instrument approach at its destination when the pilot requests one ("request the RNAV 14"). Leave approach empty for the filed approach. The engine checks that the approach starts at a published fix on the route ahead and returns the words to say. Vectors are not available.',
+    args: z
+      .object({
+        approach: z
+          .string()
+          .trim()
+          .max(40)
+          .regex(/^[A-Za-z0-9 ()/-]*$/, 'approach: letters, digits, spaces')
+          .nullable()
+          .optional()
+          .describe(
+            'Approach as the pilot named it ("RNAV 14", "ILS 35") or its ident from get_approaches; null for the filed one',
+          ),
+      })
+      .strict(),
+    run: (a, ctx) => {
+      const e = engine(ctx);
+      return e ? outcome(ctx, e.clearApproach(a.approach || null)) : unavailable(ctx);
+    },
+  }),
+  spec({
+    name: 'report_missed_approach',
+    class: 'mutation',
+    description:
+      'Call when the pilot reports a missed approach or go-around while cleared for an approach. The engine cancels the approach and landing clearances and returns the words to say (from the tower, including the frequency change back to approach).',
+    args: NoArgs,
+    run: (_a, ctx) => {
+      const e = engine(ctx);
+      return e ? outcome(ctx, e.missedApproach()) : unavailable(ctx);
+    },
+  }),
+  spec({
     name: 'record_pilot_readback',
     class: 'mutation',
     description:
@@ -197,6 +232,14 @@ export const ATC_TOOLS: ToolSpec[] = [
           .nullable()
           .optional()
           .describe('Runway the pilot read back, e.g. 17R'),
+        approach: z
+          .string()
+          .trim()
+          .max(40)
+          .regex(/^[A-Za-z0-9 ()/-]*$/)
+          .nullable()
+          .optional()
+          .describe('Approach the pilot read back, e.g. "RNAV 14"'),
         transcript: z
           .string()
           .max(300)
@@ -215,6 +258,7 @@ export const ATC_TOOLS: ToolSpec[] = [
           frequencyKhz: a.frequency_mhz == null ? null : Math.round(a.frequency_mhz * 1000),
           fix: a.fix ?? null,
           runway: a.runway ?? null,
+          approach: a.approach ?? null,
         },
         a.transcript ?? null,
       );

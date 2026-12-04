@@ -20,6 +20,8 @@ export type { FlightPlan, FlightPlanRequest, AnyFlightEvent, FlightPhase };
 
 export type SimSource = 'xplane-web' | 'mock' | 'replay';
 
+export type MockScenarioId = 'kdwh-departure' | 'kdwh-kgls-rnav14';
+
 export interface SimSettings {
   source: SimSource;
   host: string;
@@ -28,6 +30,8 @@ export interface SimSettings {
   replayPath: string | null;
   replaySpeed: number;
   mockSpeed: number;
+  /** Which mock scenario file drives the mock source. */
+  mockScenario: MockScenarioId;
   /** X-Plane 12 install folder (navdata source). null = auto-detect. */
   xplaneRoot: string | null;
 }

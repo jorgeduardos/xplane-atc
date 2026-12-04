@@ -31,7 +31,7 @@ describe('NavDataRepository (synthetic)', () => {
     const ds = Object.fromEntries(repo.datasets().map((d) => [d.dataset, d]));
     expect(repo.navCycle()).toBe('9999');
     expect(ds['navaids']).toMatchObject({ rows: 4, rejected: 0 });
-    expect(ds['fixes']).toMatchObject({ rows: 3, rejected: 1 });
+    expect(ds['fixes']).toMatchObject({ rows: 6, rejected: 1 });
     expect(ds['airways']?.rows).toBe(2);
     expect(ds['aptmeta']).toMatchObject({ rows: 2, rejected: 1, cycle: '9999' });
   });

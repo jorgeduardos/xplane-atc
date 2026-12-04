@@ -237,6 +237,20 @@ describe('handoffs', () => {
     expect(run(e, 30_000).filter((x) => x.reason === 'handoff.departure')).toEqual([]); // once
   });
 
+  it('readback made after switching still gets the check-in reply on the next call', () => {
+    const e = cleared();
+    w.phase = 'initial_climb';
+    w.t = tel({ com1: 118000, alt: 600, agl: 500, ground: false });
+    run(e, 12_000);
+    w.t = tel({ com1: 125000, alt: 800, agl: 700, ground: false });
+    e.notePilotTransmission(); // "125.0, Tango Echo…" already on the new frequency
+    expect(e.active().contact).toBeNull();
+    e.notePilotTransmission(); // "Synth Approach, with you"
+    expect(e.stateTag()).toContain('on check-in reply exactly');
+    e.notePilotTransmission(); // later calls: no more check-in script
+    expect(e.stateTag()).not.toContain('on check-in reply exactly');
+  });
+
   it('TRACON → center at the polygon boundary ahead', () => {
     const e = cleared();
     w.phase = 'cruise';

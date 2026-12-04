@@ -73,8 +73,10 @@ function calling.**
 - ☐ Global push-to-talk key (`uiohook-napi`, D-003 source 2).
 
 ## Phase 5 — Instrument approaches
-- ☐ CIFP leg model (IF/TF/DF/CA/HM…), transitions, restrictions.
-- ☐ Approach clearance timing, IAF and FAF crossing, tower handoff, missed approach and holds.
+- ☐ CIFP leg model (IF/TF/DF/CA/HM…), transitions, restrictions. (Fix-level geometry via `resolveApproach` is enough for part 1; arcs, CF/DF construction still open.)
+- ☑ **Part 1 (D-023):** approach clearance from a published start fix on the route ("maintain 3000 until FOMAH, cleared RNAV runway one four approach"), on request (`clear_approach`) or proactively near the filed transition. Approach readbacks. Altitude monitoring off on the procedure. Approach → tower near the FAF (or advisory frequency at non-towered fields). Tower check-in → landing clearance on the approach runway. Missed approach by pilot report or detection: back to approach, published hold noted. Prompt `atc-v4`. Mock full-flight scenario KDWH → FOMAH → RNAV 14 → KGLS (Source tab).
+  - ☐ A second approach after a missed one is possible only when the missed hold is itself a starting fix. KGLS DELVE is not, so it needs vectors.
+  - ☐ Holding instructions, straight-in/procedure-turn rules, cancel IFR at non-towered fields, circling.
 - ☑ Scope the FAA MVA import (D-008): format verified on the real Houston I90 FUS3/FUS5 files.
 - ☐ MVA importer (AIXM 5.1, holes, lon/lat order, zod-validated, tested on a synthetic fixture), MVA lookup along a projected path, map overlay.
 - ☐ Vectors to final: intercept heading and altitude ≥ MVA, "maintain until established, cleared … approach", heading compliance, re-vector or cancel. Only inside imported MVA coverage. Elsewhere, approach clearance via the published starting fix.

@@ -127,6 +127,21 @@ export class MockAiProvider implements AiProvider {
   private answer(text: string, items: string[] = []): string {
     const cs = this.callsign();
     const t = text.toUpperCase();
+    if (
+      /\bMISSED APPROACH\b|\bGOING MISSED\b|\bGOING AROUND\b|\bGO AROUND\b/.test(t) &&
+      !/\bFLY\b/.test(t)
+    )
+      return this.spoken(this.tool('report_missed_approach'), cs);
+    const appr =
+      /\bREQUEST(?:ING)?\s+(?:THE\s+)?((?:RNAV|GPS|ILS|LOC|LOCALIZER|VOR|NDB)\b[A-Z0-9 ]*?)(?:\s+APPROACH)?\s*$/.exec(
+        t,
+      );
+    if (appr?.[1])
+      return this.spoken(this.tool('clear_approach', { approach: appr[1].trim() }), cs);
+    if (/\bREQUEST(?:ING)?\s+(?:THE\s+)?APPROACH\b/.test(t))
+      return this.spoken(this.tool('clear_approach', {}), cs);
+    if (items.some((i) => i.includes('call clear_to_land')) && !/\bCLEARED\b|\d{3}\.\d/.test(t))
+      return this.spoken(this.tool('clear_to_land'), cs);
     if (/READY FOR (?:DEPARTURE|TAKEOFF)|READY TO GO/.test(t))
       return this.spoken(this.tool('clear_for_takeoff'), cs);
     if (
@@ -180,14 +195,18 @@ export class MockAiProvider implements AiProvider {
     const squawk = /\bSQUAWK\s+(\d{4})\b/.exec(t)?.[1];
     const freq = /\b(1[1-3]\d\.\d{1,3})\b/.exec(t)?.[1];
     const fix = /\bDIRECT\s+([A-Z0-9]{2,7})\b/.exec(t)?.[1];
-    const runway = /\bRUNWAY\s+(\d{1,2}[LRC]?)\b/.exec(t)?.[1];
-    if (!altitude && !squawk && !freq && !fix && !runway) return null;
+    const approach = /\bCLEARED\s+((?:RNAV|GPS|ILS|LOC|VOR|NDB)\b[A-Z0-9 ]*?)\s+APPROACH\b/.exec(
+      t,
+    )?.[1];
+    const runway = approach ? undefined : /\bRUNWAY\s+(\d{1,2}[LRC]?)\b/.exec(t)?.[1];
+    if (!altitude && !squawk && !freq && !fix && !runway && !approach) return null;
     return {
       altitude_ft: altitude ? Number(altitude) : null,
       squawk: squawk ?? null,
       frequency_mhz: freq ? Number(freq) : null,
       fix: fix ?? null,
       runway: runway ?? null,
+      approach: approach ?? null,
     };
   }
 }

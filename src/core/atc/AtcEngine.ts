@@ -1,4 +1,8 @@
-import { GROUND_PHASES } from '../events/types';
+import { GROUND_PHASES, type FlightPhase } from '../events/types';
+import { resolveApproach, type ApproachGeometry } from '../flightstate/context';
+import { altitudeFt, approachParts } from '../navdata/parsers/cifp';
+import type { NormalizedTelemetry } from '../../shared/telemetry';
+import { keyOfName, wordsMatchApproach } from './approach';
 import { destination, distanceNm, type LatLon } from '../geo/geo';
 import { airportFrequency, facilityFrequencyNear } from './handoffs';
 import {
@@ -12,8 +16,11 @@ import {
 } from './phraseology';
 import { evaluateReadback } from './readback';
 import {
+  renderAdvisory,
   renderAltitude,
+  renderApproachClearance,
   renderContact,
+  renderMissedApproach,
   renderDirect,
   renderIfrClearance,
   renderLanding,
@@ -65,6 +72,16 @@ export const METAR_QNH_TOLERANCE_INHG = 0.05;
 export const METAR_MAX_AGE_MS = 2 * 3600_000;
 /** Sim surface wind stands in for an airport's wind only this close to it. */
 export const SIM_WIND_MAX_NM = 15;
+/** Proactive approach clearance when the starting fix is this close (great circle). */
+export const APPROACH_CLEARANCE_NM = 15;
+/** Approach → tower when this close to the FAF, or past it. */
+export const TOWER_HANDOFF_FAF_NM = 3;
+/** The approach's starting fix counts as passed within this distance. */
+const START_FIX_PASSED_NM = 1;
+const ON_APPROACH_PHASES: ReadonlySet<FlightPhase> = new Set([
+  'approach_transition',
+  'final_approach',
+]);
 const PENDING_READBACK_MS = 5 * 60_000;
 const TASK_TTL_MS = 30_000;
 const HANDOFF_TTL_MS = 90_000;
@@ -94,6 +111,19 @@ export class AtcEngine {
   /** Handoffs already decided (issued or found impossible), once per flight. */
   private readonly handoffs = new Set<string>();
   private aglSince: number | null = null;
+  /** Check-in reply stays available for the first calls after a frequency change. */
+  private checkIn: { contact: Extract<Slot, { kind: 'contact' }>; remaining: number } | null = null;
+  /** Live approach clearance: geometry, the radar facility and its frequency. */
+  private appr: {
+    id: string;
+    geom: ApproachGeometry;
+    start: string;
+    radarKhz: number | null;
+    startPassed: boolean;
+  } | null = null;
+  /** After a missed approach: the published hold, for a new approach clearance. */
+  private missed: { approachId: string; holdFix: string | null; altFt: number | null } | null =
+    null;
   /** Why the engine did not do something it normally would (dev panel). */
   readonly notes: string[] = [];
 
@@ -108,6 +138,9 @@ export class AtcEngine {
     this.prompted.clear();
     this.handoffs.clear();
     this.aglSince = null;
+    this.appr = null;
+    this.missed = null;
+    this.checkIn = null;
     this.notes.length = 0;
     this.alt = { forFt: null, reached: false, since: null, lastCallMs: -Infinity };
     this.sq = { code: null, since: null, lastCallMs: -Infinity };
@@ -125,6 +158,7 @@ export class AtcEngine {
         say: c.say,
         readbacks: c.readbacks.length,
       })),
+      notes: this.notes.slice(-8),
     };
   }
 
@@ -365,7 +399,9 @@ export class AtcEngine {
     const fromApproach = plan.approach
       ? (/(\d{1,2}[LRC]?)$/.exec(plan.approach.ident)?.[1] ?? null)
       : null;
-    const ident = plan.arrivalRunway ?? fromApproach;
+    const ap = this.live('approach')?.slots['approach'];
+    const cleared = ap?.kind === 'approach' ? keyOfName(ap.name).runway : null;
+    const ident = cleared ?? plan.arrivalRunway ?? fromApproach;
     if (!ident) return this.reject(['no arrival runway in the flight plan']);
     if (!this.runwayExists(plan.destination, ident))
       return this.reject([`runway ${ident} is not in navdata for ${plan.destination}`]);
@@ -380,6 +416,211 @@ export class AtcEngine {
       clearance: this.add('landing', owner, { runway }, ['runway'], say, []),
       reissued: false,
     };
+  }
+
+  /**
+   * Approach clearance (7110.65 4-8-1) from a published starting fix: a
+   * transition's first fix (IAF) or the final segment's IF, on the cleared
+   * route ahead, or the published missed-approach hold after a missed approach.
+   * "maintain <assigned> until <fix>, cleared <approach> approach". No vectors:
+   * those need MVA data (Phase 5, later). `identRaw`: CIFP ident ("R14") or
+   * words ("RNAV 14"); null = the filed approach.
+   */
+  clearApproach(identRaw: string | null = null): IssueOutcome {
+    const reasons: string[] = [];
+    const plan = this.world.plan();
+    const t = this.world.telemetry();
+    const nav = this.world.nav();
+    const owner = this.world.owner();
+    const { phase, snapshot } = this.world.flight();
+    if (!plan) reasons.push('no flight plan is filed');
+    if (!this.ifr()) reasons.push('no IFR clearance has been issued');
+    if (!t || t.quality.stale) reasons.push('no current telemetry for the aircraft');
+    if (phase === null || GROUND_PHASES.has(phase)) reasons.push('the aircraft is not airborne');
+    if (!owner || !RADAR_ROLES.has(owner.role ?? ''))
+      reasons.push('approach clearances come from an approach or center (radar) frequency');
+    if (reasons.length || !plan || !t || !nav || !owner) return this.reject(reasons);
+    const dest = nav.airport(plan.destination);
+    if (!dest) return this.reject([`destination ${plan.destination} is not in navdata`]);
+    const procs = nav.approaches(dest.icao);
+    const list = procs.map((p) => `${p.ident} (${p.name})`).join(', ');
+    if (!procs.length) return this.reject([`no instrument approaches for ${dest.icao} in navdata`]);
+    const raw = identRaw?.trim().toUpperCase() ?? '';
+    let proc = raw
+      ? (procs.find((p) => p.ident === raw) ??
+        (() => {
+          const m = procs.filter((p) => wordsMatchApproach(raw, p.name));
+          return m.length === 1 ? m[0] : undefined;
+        })())
+      : plan.approach
+        ? procs.find((p) => p.ident === plan.approach!.ident.toUpperCase())
+        : undefined;
+    if (!proc)
+      return this.reject([
+        raw
+          ? `no single approach at ${dest.icao} matches "${identRaw}"; published: ${list}`
+          : `no approach filed; ask which one the pilot wants. Published: ${list}`,
+      ]);
+    const live = this.live('approach');
+    const liveSlot = live?.slots['approach'];
+    if (live && liveSlot?.kind === 'approach' && liveSlot.ident === proc.ident)
+      return this.reissue(live);
+
+    // Where the approach starts: a published fix the aircraft will reach anyway.
+    const parts = approachParts(proc);
+    const starts = [
+      ...parts.transitions.map((x) => ({
+        transition: x.name as string | null,
+        fix: x.legs.find((l) => l.fix)?.fix ?? null,
+      })),
+      { transition: null, fix: parts.final.find((l) => l.fix)?.fix ?? null },
+    ].filter((x): x is { transition: string | null; fix: string } => !!x.fix);
+    const nextIdx = snapshot?.nextWaypoint
+      ? plan.waypoints.findIndex((w, i) => i > 0 && w.ident === snapshot.nextWaypoint)
+      : 1;
+    // After a missed approach the filed route is behind the aircraft: only the
+    // published missed-approach hold can be where a new approach starts.
+    const ahead = new Set(
+      this.missed
+        ? []
+        : plan.waypoints.slice(Math.max(1, nextIdx), -1).map((w) => w.ident.toUpperCase()),
+    );
+    const filedT =
+      plan.approach?.ident.toUpperCase() === proc.ident ? plan.approach.transition : null;
+    let start =
+      starts.find((x) => filedT && x.transition === filedT.toUpperCase() && ahead.has(x.fix)) ??
+      starts.find((x) => ahead.has(x.fix));
+    let fromMissed = false;
+    if (!start && this.missed?.holdFix) {
+      start = starts.find((x) => x.fix === this.missed!.holdFix);
+      fromMissed = !!start;
+    }
+    if (!start)
+      return this.reject([
+        `no published start of ${proc.name} (${starts.map((x) => x.fix).join(', ')}) is on the cleared route ahead${
+          this.missed?.holdFix ? ` or at the missed-approach hold ${this.missed.holdFix}` : ''
+        }; joining it elsewhere needs vectors or an off-route direct, which need MVA/MEA data (not imported yet)`,
+      ]);
+    const g = resolveApproach(nav, dest, proc.ident, start.transition);
+    if (!g.approach) return this.reject([g.issue ?? `${proc.ident}: geometry unavailable`]);
+    const geom = g.approach;
+
+    const approach: Extract<Slot, { kind: 'approach' }> = {
+      kind: 'approach',
+      airport: dest.icao,
+      ident: proc.ident,
+      name: proc.name,
+    };
+    const slots: Record<string, Slot> = { approach };
+    const required = ['approach'];
+    let maintain: Parameters<typeof renderApproachClearance>[2] = null;
+    if (!fromMissed) {
+      const assigned = this.active().altitudeFt;
+      if (assigned === null)
+        return this.reject(['no assigned altitude to maintain to the approach']);
+      const pub = geom.fixes[0]?.minAltFt ?? null;
+      if (pub !== null && pub > assigned)
+        return this.reject([
+          `the assigned ${assigned} ft is below the published ${pub} ft at ${start.fix}; assign a climb first`,
+        ]);
+      maintain = {
+        alt: { kind: 'altitude', ft: assigned },
+        until: { kind: 'fix', ident: start.fix },
+      };
+      slots['altitude'] = maintain.alt;
+      slots['until'] = maintain.until;
+      required.push('altitude');
+    }
+    const notes: string[] = [];
+    if (plan.approach?.ident.toUpperCase() !== proc.ident)
+      notes.push(
+        `cleared ${proc.ident}, filed ${plan.approach?.ident ?? 'none'}: flight-state tracking follows the filed approach, so a missed approach is known only when the pilot reports it`,
+      );
+    for (const c of this.clearances)
+      if (
+        c.kind === 'approach' &&
+        (c.status === 'transmitted' ||
+          c.status === 'read_back_ok' ||
+          c.status === 'read_back_incorrect')
+      )
+        c.status = 'superseded';
+    const say = renderApproachClearance(plan.callsign, approach, maintain);
+    const c = this.add('approach', owner, slots, required, say, notes);
+    this.appr = {
+      id: c.id,
+      geom,
+      start: start.fix,
+      radarKhz: this.txKhz(t),
+      startPassed: fromMissed,
+    };
+    this.missed = null;
+    return { ok: true, clearance: c, reissued: false };
+  }
+
+  /**
+   * Missed approach (pilot report or flight-state detection): cancels the
+   * approach and landing clearances. From the tower: "fly the published missed
+   * approach, contact <approach> <freq>" back to the frequency the approach
+   * clearance was issued on. Altitude monitoring stays off until ATC assigns
+   * an altitude or a new approach (the pilot flies published altitudes).
+   */
+  missedApproach(): IssueOutcome {
+    const plan = this.world.plan();
+    const nav = this.world.nav();
+    const owner = this.world.owner();
+    const { phase } = this.world.flight();
+    const c = this.live('approach');
+    const prev = this.live('missed_approach');
+    if (prev && this.missed && c === undefined) return this.reissue(prev);
+    const reasons: string[] = [];
+    if (!plan || !nav) reasons.push('no flight plan is filed');
+    if (!c || !this.appr || this.appr.id !== c.id) reasons.push('no approach clearance is active');
+    if (phase === null || GROUND_PHASES.has(phase)) reasons.push('the aircraft is not airborne');
+    if (!owner) reasons.push('no ATC facility on the pilot frequency');
+    if (reasons.length || !plan || !nav || !owner || !c || !this.appr) return this.reject(reasons);
+    const proc = nav.procedure(plan.destination, 'APPCH', this.appr.geom.ident);
+    const missedLegs = proc ? approachParts(proc).missed : [];
+    const hold =
+      [...missedLegs].reverse().find((l) => l.fix && /^H[AFM]$/.test(l.pathTerminator))?.fix ??
+      null;
+    const altFt =
+      [...missedLegs]
+        .reverse()
+        .map((l) => altitudeFt(l.altitude1))
+        .find((x): x is number => x !== null) ?? null;
+    c.status = 'cancelled';
+    const ld = this.live('landing');
+    if (ld) ld.status = 'cancelled';
+    const slots: Record<string, Slot> = {};
+    let handoff: Parameters<typeof renderMissedApproach>[1] = null;
+    const dest = nav.airport(plan.destination);
+    if (this.isTower(owner, plan.destination) && this.appr.radarKhz !== null && dest) {
+      const to = this.world.ownerOf(this.appr.radarKhz, dest);
+      if (to) {
+        handoff = {
+          contact: {
+            kind: 'contact',
+            facilityKey: to.facilityKey,
+            spoken: spokenFacility(to.name, to.role ?? '', 'approach'),
+          },
+          frequency: { kind: 'frequency', khz: this.appr.radarKhz, facility: to.name },
+        };
+        slots['contact'] = handoff.contact;
+        slots['frequency'] = handoff.frequency;
+        for (const x of this.clearances)
+          if (x.kind === 'frequency' && x.status !== 'complied' && x.status !== 'cancelled')
+            x.status = 'superseded';
+      } else
+        this.note('no facility answers on the approach frequency; missed approach without handoff');
+    }
+    const say = renderMissedApproach(plan.callsign, handoff);
+    const notes = hold
+      ? [`published missed approach holds at ${hold}${altFt ? `, ${altFt} ft` : ''}`]
+      : [];
+    const m = this.add('missed_approach', owner, slots, handoff ? ['frequency'] : [], say, notes);
+    this.missed = { approachId: c.id, holdFix: hold, altFt };
+    this.appr = null;
+    return { ok: true, clearance: m, reissued: false };
   }
 
   /**
@@ -423,6 +664,9 @@ export class AtcEngine {
     const direct = live('direct');
     const altSlot = (alt ?? ifr)?.slots['altitude'];
     const dep = ifr?.slots['departure'];
+    const ap = live('approach');
+    const apSlot = ap?.slots['approach'];
+    const until = ap?.slots['until'];
     return {
       clearedTo: ifr ? (ifr.slots['limit'] as { icao: string }).icao : null,
       altitudeFt: altSlot?.kind === 'altitude' ? altSlot.ft : null,
@@ -436,12 +680,18 @@ export class AtcEngine {
           (this.live('landing') ?? this.live('takeoff'))?.slots['runway'] as
             { ident: string } | undefined
         )?.ident ?? null,
+      approach:
+        apSlot?.kind === 'approach'
+          ? { name: apSlot.name, fix: until?.kind === 'fix' ? until.ident : null }
+          : null,
+      onProcedure: this.onProcedure(),
     };
   }
 
   /** Compact system item for every turn: what ATC has assigned. */
   stateTag(): string {
     const ifr = this.ifr();
+    const plan = this.world.plan();
     if (!ifr) return '[ATC STATE] No IFR clearance issued yet.';
     const a = this.active();
     const parts = [
@@ -458,17 +708,29 @@ export class AtcEngine {
       (pending.status === 'transmitted' || pending.status === 'read_back_incorrect')
     )
       parts.push(`awaiting readback of ${pending.kind}`);
+    if (a.approach)
+      parts.push(
+        `cleared ${a.approach.name} approach${a.approach.fix ? ` (maintain assigned altitude until ${a.approach.fix})` : ''}`,
+      );
+    else if (this.missed)
+      parts.push(
+        `flying the published missed approach${this.missed.holdFix ? `, hold at ${this.missed.holdFix}` : ''}`,
+      );
     const tk = this.live('takeoff');
     const ld = this.live('landing');
     if (ld) parts.push(`cleared to land runway ${slotText(ld.slots['runway']!)}`);
     else if (tk) parts.push(`cleared for takeoff runway ${slotText(tk.slots['runway']!)}`);
     const h = this.pendingHandoff();
     const owner = this.world.owner();
-    if (h && owner) {
-      if (owner.facilityKey === h.contact.facilityKey)
-        parts.push(
-          `the pilot was handed off to you; on check-in reply exactly: "${this.checkInReply(h)}"`,
-        );
+    const ci = this.checkIn;
+    const checkInLine = (contact: Extract<Slot, { kind: 'contact' }>): string =>
+      plan && owner && this.isTower(owner, plan.destination)
+        ? 'the pilot was handed off to you for landing; when it checks in, call clear_to_land and transmit its "say"'
+        : `the pilot was handed off to you; on check-in reply exactly: "${this.checkInReply({ contact })}"`;
+    if (owner && ci && ci.remaining > 0 && ci.contact.facilityKey === owner.facilityKey)
+      parts.push(checkInLine(ci.contact));
+    else if (h && owner) {
+      if (owner.facilityKey === h.contact.facilityKey) parts.push(checkInLine(h.contact));
       else if (owner.facilityKey === h.clearance.issuedBy.facilityKey)
         parts.push(
           `you handed this aircraft to ${h.contact.spoken}; if it calls you, reply: "${h.clearance.say}"`,
@@ -484,8 +746,14 @@ export class AtcEngine {
     const o = this.world.owner();
     if (!o) return;
     this.worked = o;
+    if (this.checkIn) this.checkIn.remaining -= 1;
     const h = this.pendingHandoff();
-    if (h && h.contact.facilityKey === o.facilityKey) h.clearance.status = 'complied';
+    if (h && h.contact.facilityKey === o.facilityKey) {
+      h.clearance.status = 'complied';
+      // The first call on the new frequency may be a readback made after
+      // switching ("119.7, N31634"); keep the check-in reply for the next call too.
+      this.checkIn = { contact: h.contact, remaining: 2 };
+    }
   }
 
   /** Call ~1 Hz. Returns transmissions for the scheduler (ATC_ENGINE §9). */
@@ -511,6 +779,7 @@ export class AtcEngine {
     }
 
     out.push(...this.handoffTasks(now));
+    out.push(...this.approachTasks(now));
 
     const t = this.world.telemetry();
     const phase = this.world.flight().phase;
@@ -532,7 +801,7 @@ export class AtcEngine {
         since: null,
         lastCallMs: this.alt.lastCallMs,
       };
-    if (a.altitudeFt !== null && altFt !== null) {
+    if (a.altitudeFt !== null && altFt !== null && !a.onProcedure) {
       const dev = Math.abs(altFt - a.altitudeFt);
       if (!this.alt.reached) {
         if (dev <= ALT_REACHED_BAND_FT) {
@@ -691,6 +960,147 @@ export class AtcEngine {
     return [];
   }
 
+  // ---- approaches (Phase 5 part 1) ---------------------------------------------
+
+  private approachTasks(now: number): AtcTaskDraft[] {
+    const plan = this.world.plan();
+    const nav = this.world.nav();
+    const t = this.world.telemetry();
+    const owner = this.world.owner();
+    const { phase, snapshot } = this.world.flight();
+    const airborne = phase !== null && !GROUND_PHASES.has(phase);
+    if (!plan || !nav || !t || t.quality.stale || t.quality.paused || !airborne) return [];
+    const pos: LatLon = { lat: t.position.latDeg, lon: t.position.lonDeg };
+    const ap = this.appr;
+    const live = this.live('approach');
+
+    // Starting fix passed: the pilot now flies published altitudes.
+    if (ap && live?.id === ap.id && !ap.startPassed) {
+      const f = ap.geom.fixes[0];
+      const i = plan.waypoints.findIndex((w, k) => k > 0 && w.ident === ap.start);
+      const n = snapshot?.nextWaypoint
+        ? plan.waypoints.findIndex((w, k) => k > 0 && w.ident === snapshot.nextWaypoint)
+        : -1;
+      if (
+        (f && distanceNm(pos, f) <= START_FIX_PASSED_NM) ||
+        (i >= 0 && n > i) ||
+        (phase !== null && ON_APPROACH_PHASES.has(phase))
+      )
+        ap.startPassed = true;
+    }
+
+    // Missed approach detected by the flight-state engine (filed approach only).
+    if (phase === 'missed_approach' && ap && live?.id === ap.id && owner) {
+      const r = this.missedApproach();
+      if (r.ok)
+        return [
+          {
+            ...this.task(
+              'missed_approach',
+              owner,
+              r.clearance.say,
+              now,
+              r.clearance.required.length > 0,
+            ),
+            expiresAtMs: now + HANDOFF_TTL_MS,
+          },
+        ];
+    }
+    if (!owner) return [];
+
+    // Approach → tower (or advisory frequency) near the FAF.
+    if (
+      ap &&
+      live?.id === ap.id &&
+      RADAR_ROLES.has(owner.role ?? '') &&
+      !this.handoffs.has(`tower:${ap.id}`)
+    ) {
+      const faf = ap.geom.fixes.find((f) => f.roles.includes('FAF'));
+      const thr = ap.geom.fixes.at(-1);
+      if (
+        faf &&
+        thr &&
+        (distanceNm(pos, faf) <= TOWER_HANDOFF_FAF_NM ||
+          distanceNm(pos, thr) < distanceNm(faf, thr))
+      ) {
+        this.handoffs.add(`tower:${ap.id}`);
+        const dest = nav.airport(plan.destination);
+        const twr = airportFrequency(nav, plan.destination, ['tower']);
+        if (twr && dest)
+          return this.handoff(owner, twr.khz, dest, 'approach', now, 'handoff.tower');
+        const ctaf = nav
+          .frequencies(plan.destination)
+          .find((f) => f.kind === 'unicom' && /CTAF/i.test(f.name));
+        if (ctaf) {
+          const say = renderAdvisory(plan.callsign);
+          this.add(
+            'frequency',
+            owner,
+            { frequency: { kind: 'frequency', khz: ctaf.khz, facility: 'CTAF' } },
+            [],
+            say,
+            [],
+          );
+          return [
+            {
+              ...this.task('handoff.advisory', owner, say, now, false),
+              expiresAtMs: now + HANDOFF_TTL_MS,
+            },
+          ];
+        }
+        this.note(
+          `no tower or CTAF frequency for ${plan.destination} in navdata; no handoff from approach`,
+        );
+      }
+    }
+
+    // Proactive approach clearance for the filed approach, once, near its start.
+    if (
+      plan.approach?.transition &&
+      !live &&
+      !this.missed &&
+      !this.handoffs.has('approach.auto') &&
+      RADAR_ROLES.has(owner.role ?? '') &&
+      this.worked?.facilityKey === owner.facilityKey &&
+      !this.pendingHandoff()
+    ) {
+      const fix = plan.waypoints.find((w, k) => k > 0 && w.ident === plan.approach!.transition);
+      if (fix && distanceNm(pos, fix) <= APPROACH_CLEARANCE_NM) {
+        this.handoffs.add('approach.auto');
+        const r = this.clearApproach(null);
+        if (r.ok)
+          return [
+            {
+              ...this.task('approach.clearance', owner, r.clearance.say, now, true),
+              expiresAtMs: now + HANDOFF_TTL_MS,
+            },
+          ];
+        this.note(`approach clearance not issued: ${r.reasons.join('; ')}`);
+      }
+    }
+    return [];
+  }
+
+  /** Altitude monitoring is off while the pilot flies a published approach or missed approach. */
+  private onProcedure(): boolean {
+    const last = [...this.clearances]
+      .reverse()
+      .find((c) => c.kind === 'altitude' || c.kind === 'approach' || c.kind === 'missed_approach');
+    if (!last) return false;
+    if (last.kind === 'missed_approach') return true;
+    return (
+      last.kind === 'approach' &&
+      last.status !== 'cancelled' &&
+      last.status !== 'superseded' &&
+      this.appr?.id === last.id &&
+      this.appr.startPassed
+    );
+  }
+
+  private txKhz(t: NormalizedTelemetry): number | null {
+    return t.radios.txSelect === 'com2' ? t.radios.com2.activeKhz : t.radios.com1.activeKhz;
+  }
+
   private handoff(
     from: IssuedBy,
     khz: number,
@@ -731,7 +1141,11 @@ export class AtcEngine {
     contact: Extract<Slot, { kind: 'contact' }>;
     view: { name: string; khz: number };
   } | null {
-    const c = [...this.clearances].reverse().find((x) => x.kind === 'frequency');
+    const c = [...this.clearances]
+      .reverse()
+      .find(
+        (x) => x.kind === 'frequency' || (x.kind === 'missed_approach' && !!x.slots['contact']),
+      );
     if (!c || c.status === 'complied' || c.status === 'superseded' || c.status === 'cancelled')
       return null;
     const contact = c.slots['contact'];
@@ -835,7 +1249,7 @@ export class AtcEngine {
   }
 
   private reissue(c: Clearance): IssueOutcome {
-    c.status = 'transmitted';
+    c.status = c.required.length ? 'transmitted' : 'read_back_ok';
     c.issuedAtMs = this.world.nowMs();
     return { ok: true, clearance: c, reissued: true };
   }
@@ -875,12 +1289,14 @@ export class AtcEngine {
       slots,
       required,
       say,
-      status: 'transmitted',
+      status: required.length ? 'transmitted' : 'read_back_ok',
       readbacks: [],
       notes,
     };
     this.clearances.push(c);
     this.worked = by;
+    // The facility has answered the check-in with an instruction: script done.
+    if (this.checkIn?.contact.facilityKey === by.facilityKey) this.checkIn = null;
     return c;
   }
 

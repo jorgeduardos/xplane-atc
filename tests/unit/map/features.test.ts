@@ -37,7 +37,7 @@ describe('mapNavFeatures', () => {
     expect(rw.type).toBe('Polygon');
     if (rw.type === 'Polygon') expect(rw.coordinates[0]![0]).toEqual(rw.coordinates[0]![4]); // closed ring
     expect(f.navaids.features.map((n) => n.properties['ident']).sort()).toEqual(['ZZN', 'ZZV']);
-    expect(f.fixes.features.length).toBe(3);
+    expect(f.fixes.features.length).toBe(6);
     expect(f.airspaces.features.map((a) => a.properties['name'])).toEqual(['ZZAA SYNTHETIC D']);
     expect(f.truncated).toBe(false);
   });

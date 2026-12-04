@@ -112,10 +112,20 @@
       </div>
     {:else if app.settings?.source === 'mock'}
       <p class="mt-3 text-xs text-dim">
-        Scripted kinematics from <span class="text-ink">
-          fixtures/scenarios/mock-kdwh-17r-departure.json
-        </span>. Not real simulator data.
+        Scripted kinematics from <span class="text-ink">fixtures/scenarios</span>. Not real
+        simulator data.
       </p>
+      <select
+        class="mt-2 rounded border border-edge bg-panel-2 px-2 py-1 text-xs"
+        value={app.settings.mockScenario}
+        onchange={(e) =>
+          app.update({
+            mockScenario: e.currentTarget.value as 'kdwh-departure' | 'kdwh-kgls-rnav14',
+          })}
+      >
+        <option value="kdwh-departure">KDWH 17R departure</option>
+        <option value="kdwh-kgls-rnav14">KDWH → KGLS RNAV 14 (full flight)</option>
+      </select>
       <select
         class="mt-2 rounded border border-edge bg-panel-2 px-2 py-1 text-xs"
         value={app.settings.mockSpeed}

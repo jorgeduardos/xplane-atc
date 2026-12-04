@@ -40,7 +40,8 @@ import { mapNavFeatures } from '../core/map/features';
 import { FlightPlanRequestSchema } from '../core/flightplan';
 import scenarioFlightPlan from '../../fixtures/flightplans/n31634-kdwh-kgls.json';
 import { writeFileSync } from 'node:fs';
-import defaultMockScenario from '../../fixtures/scenarios/mock-kdwh-17r-departure.json';
+import departureScenario from '../../fixtures/scenarios/mock-kdwh-17r-departure.json';
+import fullFlightScenario from '../../fixtures/scenarios/mock-kdwh-kgls-rnav14.json';
 
 const isDev = !app.isPackaged && process.env['ELECTRON_RENDERER_URL'] !== undefined;
 
@@ -100,9 +101,14 @@ function buildAdapter(s: SimSettings): SimAdapter {
     case 'xplane-web':
       return new XPlaneWebAdapter({ host: s.host, port: s.port });
     case 'mock':
-      return new MockSimAdapter(MockScenarioSchema.parse(defaultMockScenario), {
-        speed: s.mockSpeed,
-      });
+      return new MockSimAdapter(
+        MockScenarioSchema.parse(
+          s.mockScenario === 'kdwh-kgls-rnav14' ? fullFlightScenario : departureScenario,
+        ),
+        {
+          speed: s.mockSpeed,
+        },
+      );
     case 'replay': {
       if (!s.replayPath) throw new Error('no replay file selected');
       return new ReplayAdapter(readRecording(s.replayPath), { speed: s.replaySpeed, loop: true });
@@ -213,7 +219,8 @@ function registerIpc(): void {
       before.staleAfterMs !== next.staleAfterMs ||
       before.replayPath !== next.replayPath ||
       before.replaySpeed !== next.replaySpeed ||
-      before.mockSpeed !== next.mockSpeed;
+      before.mockSpeed !== next.mockSpeed ||
+      before.mockScenario !== next.mockScenario;
     if (restart) await applySettings(next);
     return next;
   });

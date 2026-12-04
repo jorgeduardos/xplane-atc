@@ -77,7 +77,11 @@ export function ownerForKhz(
       kind: 'airport',
       role: a.kind,
       airport: a.airport,
-      facilityKey: `${a.airport}:${a.kind}`,
+      // Approach/departure: one radar controller per frequency in an area, however
+      // many airports publish it (KGLS "HOUSTON APPROACH" and a nearer airport's
+      // "HOUSTON APP/DEP" on 134.45). Tower/ground/delivery: per airport.
+      facilityKey:
+        a.kind === 'approach' || a.kind === 'departure' ? `radar:${khz}` : `${a.airport}:${a.kind}`,
     };
   return null;
 }

@@ -22,6 +22,7 @@ export const SimSettingsSchema = z.object({
   replayPath: z.string().max(4096).nullable(),
   replaySpeed: z.number().min(0.25).max(16),
   mockSpeed: z.number().min(0.25).max(16),
+  mockScenario: z.enum(['kdwh-departure', 'kdwh-kgls-rnav14']),
   xplaneRoot: z.string().min(1).max(4096).nullable(),
 }) satisfies z.ZodType<SimSettings>;
 
@@ -33,6 +34,7 @@ export const DEFAULT_SIM_SETTINGS: SimSettings = {
   replayPath: null,
   replaySpeed: 1,
   mockSpeed: 1,
+  mockScenario: 'kdwh-departure',
   xplaneRoot: null,
 };
 

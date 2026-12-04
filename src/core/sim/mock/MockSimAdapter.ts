@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { bearingTrueDeg } from '../../geo/geo';
 import { Emitter } from '../../util/emitter';
 import { FT_PER_M, KT_PER_MPS, angleDiffDeg, normalizeDeg } from '../../../shared/units';
 import type { RawKey } from '../datarefs';
@@ -22,6 +23,12 @@ const SegmentSchema = z.object({
   durationS: z.number().positive(),
   label: z.string().optional(),
   targetHeadingTrueDeg: z.number().optional(),
+  /** Steer toward this point (overrides targetHeadingTrueDeg). Cite its source in _sources. */
+  directTo: z
+    .object({ latDeg: z.number().min(-90).max(90), lonDeg: z.number().min(-180).max(180) })
+    .optional(),
+  /** Field elevation from this segment on (arrival at another airport). */
+  groundElevationFt: z.number().optional(),
   targetAltMslFt: z.number().optional(),
   vsFpm: z.number().positive().optional(),
   targetGsKt: z.number().nonnegative().optional(),
@@ -97,6 +104,7 @@ export class MockSimAdapter implements SimAdapter {
   private lon = 0;
   private altFt = 0;
   private hdg = 0;
+  private groundFt = 0;
   private gsKt = 0;
   private vsFpm = 0;
   private roll = 0;
@@ -196,6 +204,7 @@ export class MockSimAdapter implements SimAdapter {
     this.lon = i.lonDeg;
     this.altFt = i.altMslFt;
     this.hdg = i.headingTrueDeg;
+    this.groundFt = i.groundElevationFt;
     this.gsKt = i.gsKt;
     this.com1Khz = i.com1Khz;
     this.com1StbyKhz = i.com1StbyKhz;
@@ -221,6 +230,7 @@ export class MockSimAdapter implements SimAdapter {
 
   private applySegmentDiscretes(seg: Segment): void {
     if (seg.com1Khz !== undefined) this.com1Khz = seg.com1Khz;
+    if (seg.groundElevationFt !== undefined) this.groundFt = seg.groundElevationFt;
     if (seg.com1StbyKhz !== undefined) this.com1StbyKhz = seg.com1StbyKhz;
     if (seg.xpdrCode !== undefined) this.xpdrCode = seg.xpdrCode;
     if (seg.xpdrMode !== undefined) this.xpdrMode = seg.xpdrMode;
@@ -244,8 +254,14 @@ export class MockSimAdapter implements SimAdapter {
       this.gsKt += Math.sign(d) * Math.min(Math.abs(d), accel * dt);
     }
     // heading at standard rate
-    if (seg.targetHeadingTrueDeg !== undefined) {
-      const diff = angleDiffDeg(seg.targetHeadingTrueDeg, this.hdg);
+    const wantHdg = seg.directTo
+      ? bearingTrueDeg(
+          { lat: this.lat, lon: this.lon },
+          { lat: seg.directTo.latDeg, lon: seg.directTo.lonDeg },
+        )
+      : seg.targetHeadingTrueDeg;
+    if (wantHdg !== undefined) {
+      const diff = angleDiffDeg(wantHdg, this.hdg);
       const step = Math.sign(diff) * Math.min(Math.abs(diff), STANDARD_RATE_DPS * dt);
       this.hdg = normalizeDeg(this.hdg + step);
       this.roll = Math.abs(diff) > 0.5 ? Math.sign(diff) * Math.min(25, 15 + this.gsKt / 10) : 0;
@@ -262,7 +278,7 @@ export class MockSimAdapter implements SimAdapter {
     } else {
       this.vsFpm = 0;
     }
-    const ground = this.scenario.initial.groundElevationFt;
+    const ground = this.groundFt;
     if (this.altFt < ground) this.altFt = ground;
     // position (spherical, small-step great circle)
     const distM = (this.gsKt / KT_PER_MPS) * dt;
@@ -284,7 +300,7 @@ export class MockSimAdapter implements SimAdapter {
   private emitFrame(): void {
     const i = this.scenario.initial;
     const seg = this.scenario.segments[this.segIndex];
-    const ground = i.groundElevationFt;
+    const ground = this.groundFt;
     const onGround = seg?.onGround ?? this.altFt - ground < 1;
     const elevationM = this.altFt / FT_PER_M;
     const values: Partial<Record<RawKey, RawValue>> = {

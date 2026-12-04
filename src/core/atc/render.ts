@@ -5,6 +5,7 @@ import {
   spokenRunway,
   spokenSquawk,
 } from './phraseology';
+import { spokenApproach } from './approach';
 import type { Clearance, ReadbackResult, Slot } from './types';
 
 // Clearance phraseology (ATC_ENGINE §6). The engine renders every number; the
@@ -29,6 +30,8 @@ export function spokenSlot(s: Slot): string {
       return spokenRunway(s.ident);
     case 'contact':
       return s.spoken;
+    case 'approach':
+      return spokenApproach(s.name);
   }
 }
 
@@ -49,6 +52,8 @@ export function slotText(s: Slot): string {
       return s.ident;
     case 'contact':
       return s.spoken;
+    case 'approach':
+      return s.name;
   }
 }
 
@@ -102,8 +107,12 @@ export function renderDirect(callsign: string, fix: Extract<Slot, { kind: 'fix' 
 /** Correction phrase for one slot, e.g. "squawk four five two one". */
 export function correctionPhrase(name: string, s: Slot, all: Record<string, Slot> = {}): string {
   switch (s.kind) {
-    case 'altitude':
+    case 'altitude': {
+      const until = all['until'];
+      if (name === 'altitude' && until?.kind === 'fix')
+        return `maintain ${spokenSlot(s)} until ${until.ident}`;
       return `${name === 'expect' ? 'expect' : 'maintain'} ${spokenSlot(s)}`;
+    }
     case 'squawk':
       return `squawk ${spokenSlot(s)}`;
     case 'frequency': {
@@ -120,6 +129,8 @@ export function correctionPhrase(name: string, s: Slot, all: Record<string, Slot
       return `runway ${spokenSlot(s)}`;
     case 'contact':
       return `contact ${s.spoken}`;
+    case 'approach':
+      return `cleared ${spokenSlot(s)} approach`;
   }
 }
 
@@ -163,4 +174,39 @@ export function renderContact(
   freq: Extract<Slot, { kind: 'frequency' }>,
 ): string {
   return `${spokenCallsign(callsign)}, contact ${contact.spoken} ${spokenSlot(freq)}.`;
+}
+
+/**
+ * Approach clearance from a published fix on the route (7110.65 4-8-1):
+ * "November three one six three four, maintain three thousand until FOMAH,
+ * cleared RNAV runway one four approach." Without an altitude (re-clearance
+ * from a published missed-approach hold): "…, cleared RNAV runway one four approach."
+ */
+export function renderApproachClearance(
+  callsign: string,
+  approach: Extract<Slot, { kind: 'approach' }>,
+  maintain: {
+    alt: Extract<Slot, { kind: 'altitude' }>;
+    until: Extract<Slot, { kind: 'fix' }>;
+  } | null,
+): string {
+  const m = maintain ? `maintain ${spokenSlot(maintain.alt)} until ${maintain.until.ident}, ` : '';
+  return `${spokenCallsign(callsign)}, ${m}cleared ${spokenSlot(approach)} approach.`;
+}
+
+/** Missed approach acknowledgement; tower adds the handoff back to approach. */
+export function renderMissedApproach(
+  callsign: string,
+  handoff: {
+    contact: Extract<Slot, { kind: 'contact' }>;
+    frequency: Extract<Slot, { kind: 'frequency' }>;
+  } | null,
+): string {
+  const h = handoff ? `, contact ${handoff.contact.spoken} ${spokenSlot(handoff.frequency)}` : '';
+  return `${spokenCallsign(callsign)}, roger, fly the published missed approach${h}.`;
+}
+
+/** Non-towered destination (7110.65 4-8-8): "radar service terminated, change to advisory frequency approved." */
+export function renderAdvisory(callsign: string): string {
+  return `${spokenCallsign(callsign)}, radar service terminated, change to advisory frequency approved.`;
 }

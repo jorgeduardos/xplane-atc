@@ -18,10 +18,19 @@ export type Slot =
   | { kind: 'airport'; icao: string; spoken: string }
   | { kind: 'runway'; airport: string; ident: string }
   /** Facility the pilot must contact, with the spoken name. */
-  | { kind: 'contact'; facilityKey: string; spoken: string };
+  | { kind: 'contact'; facilityKey: string; spoken: string }
+  /** CIFP approach at an airport; `name` as cifp.approachName() gives it. */
+  | { kind: 'approach'; airport: string; ident: string; name: string };
 
 export type ClearanceKind =
-  'ifr_clearance' | 'altitude' | 'direct' | 'frequency' | 'takeoff' | 'landing';
+  | 'ifr_clearance'
+  | 'altitude'
+  | 'direct'
+  | 'frequency'
+  | 'takeoff'
+  | 'landing'
+  | 'approach'
+  | 'missed_approach';
 
 export type ClearanceStatus =
   | 'transmitted'
@@ -39,6 +48,8 @@ export interface ReadbackSlots {
   frequencyKhz: number | null;
   fix: string | null;
   runway: string | null;
+  /** Approach as the pilot said it ("RNAV 14"); matched by wordsMatchApproach. */
+  approach?: string | null;
 }
 
 export type ReadbackResult =

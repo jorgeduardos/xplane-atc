@@ -159,3 +159,16 @@ open basemap (e.g. Natural Earth) can be added later if wanted.
   3. Otherwise, no wind is given.
 - **apt.dat frequency names** are cleaned ("HOUSTON APP/ DEP" → "Houston Approach"). Names without a place ("TWR", "GND/ CLNC DEV") get the airport's atc.dat tower name, else the airport name. Abbreviations come from a survey of the installed apt.dat (APCH, CNTR, GRD, CLD, ARR…); sector numbers are dropped.
 - **ATIS/AWOS/UNICOM/CTAF frequencies have no ATC owner.** apt.dat approach/departure frequencies answer within 60 nm (tower/ground/delivery 30 nm), so airports whose approach frequency is not in atc.dat (e.g. KCLL 134.3) are reachable en route.
+
+### D-023 Approach clearances without vectors — Accepted (2026-12-03)
+- **Where an approach may start:** only a published fix the aircraft reaches anyway. That means a transition's first fix (IAF) or the final segment's IF on the cleared route ahead, or, after a missed approach, the published missed-approach hold when that hold is also a starting fix. Joining anywhere else needs vectors or an off-route direct, which need MVA/MEA data. The engine refuses and says so.
+- **Phraseology:** "maintain <assigned altitude> until <fix>, cleared <approach> approach" (7110.65 4-8-1). The altitude is the one ATC already assigned. A crossing restriction is not invented from the chart. CIFP often has no altitude at the IAF; KGLS FOMAH has none. If the starting fix has a published minimum above the assigned altitude, the engine refuses. Spoken names: "RNAV runway one four", "ILS runway three five", "localizer back course…", "VOR alfa".
+- **Altitude monitoring** stops once the starting fix is passed (within 1 nm, passed on the route, or the flight-state approach phases). It also stops during a missed approach, until ATC assigns an altitude or a new approach.
+- **Proactive clearance**, once per flight: the filed approach, after the pilot has checked in with a radar facility, within 15 nm of the filed transition fix.
+- **Approach → tower** within 3 nm of the FAF or past it, to the destination's apt.dat tower frequency. Without a tower, a CTAF row: "radar service terminated, change to advisory frequency approved". Otherwise no handoff, with a note. The tower's check-in answer is the landing clearance (`clear_to_land`), for the cleared approach's runway.
+- **Missed approach:** pilot report (`report_missed_approach`) or the flight-state engine's detection (filed approach only). The approach and landing clearances are cancelled. The tower sends the pilot back to the frequency the approach clearance was issued on. The published hold and altitude go into the notes and `[ATC STATE]`.
+- **Found by the full-flight mock run:**
+  - apt.dat approach/departure frequencies are one controller per frequency, so they are keyed `radar:<kHz>`. Before, KGLS "HOUSTON APPROACH" and a nearer airport's "HOUSTON APP/DEP" on 134.45 counted as two facilities, and the check-in was missed.
+  - The check-in script lasts for the first two calls after a frequency change (a readback made after switching is not the check-in). It ends as soon as the new facility issues anything.
+  - Engine notes are now shown on the Comms ATC card (D-021 promised this).
+- **Not yet:** vectors (MVA importer), holding instructions, "cleared straight-in", procedure-turn rules, cancel-IFR handling at non-towered fields, circling.

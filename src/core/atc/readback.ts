@@ -1,3 +1,4 @@
+import { wordsMatchApproach } from './approach';
 import { slotText } from './render';
 import type { ReadbackResult, ReadbackSlots, Slot } from './types';
 
@@ -26,6 +27,8 @@ function heardFor(slot: Slot, heard: ReadbackSlots): string | number | null {
       return heard.fix;
     case 'runway':
       return heard.runway;
+    case 'approach':
+      return heard.approach ?? null;
     case 'airport':
     case 'contact':
       return null; // limit and facility name are not compared
@@ -44,6 +47,8 @@ function matches(slot: Slot, v: string | number): boolean {
       return String(v).toUpperCase() === slot.ident;
     case 'runway':
       return normRunway(String(v)) === normRunway(slot.ident);
+    case 'approach':
+      return wordsMatchApproach(String(v), slot.name);
     case 'airport':
     case 'contact':
       return true;

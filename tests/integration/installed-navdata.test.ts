@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ownerForKhz } from '../../src/core/ai/context';
 import { airportFrequency, facilityFrequencyNear } from '../../src/core/atc/handoffs';
 import { parseMetarFile } from '../../src/core/weather/metar';
+import { spokenApproach, wordsMatchApproach } from '../../src/core/atc/approach';
+import { resolveApproach } from '../../src/core/flightstate/context';
 import { spokenFacility } from '../../src/core/atc/phraseology';
 import { distanceNm } from '../../src/core/geo/geo';
 import { openNavDb } from '../../src/core/navdata/db';
@@ -163,6 +165,22 @@ describe.skipIf(!enabled)('installed X-Plane navdata: test scenario (ATC_ENGINE 
     expect(name(122950)).toBeNull(); // UNICOM
     // 45 nm south-east of KCLL, still inside the 60 nm approach radius
     expect(name(134300, { lat: cll.lat - 0.5, lon: cll.lon + 0.55 })).toBe('Houston Approach');
+  });
+
+  it('Phase 5 approach data: KGLS RNAV 14 via FOMAH, KCLL ILS 35 spoken names', () => {
+    const r14 = repo.procedure('KGLS', 'APPCH', 'R14')!;
+    expect(spokenApproach(r14.name)).toBe('RNAV runway one four');
+    const parts = approachParts(r14);
+    expect(parts.transitions.map((t) => t.legs[0]?.fix).sort()).toEqual(['BOBLE', 'FOMAH']);
+    const missedHold = parts.missed.filter((l) => /^H[AFM]$/.test(l.pathTerminator)).at(-1)?.fix;
+    expect(missedHold).toBe('DELVE'); // not an IAF: a second approach needs vectors (MVA)
+    const g = resolveApproach(repo, repo.airport('KGLS')!, 'R14', 'FOMAH');
+    expect(g.approach?.fixes.map((f) => f.ident)).toEqual(['FOMAH', 'UCENU', 'SWANE', 'RW14']);
+    expect(g.approach?.fixes[0]?.minAltFt).toBeNull(); // no altitude at FOMAH in CIFP
+    expect(spokenApproach(repo.procedure('KCLL', 'APPCH', 'I35')!.name)).toBe(
+      'ILS runway three five',
+    );
+    expect(wordsMatchApproach('RNAV 14', r14.name)).toBe(true);
   });
 
   it("parses X-Plane's newest real-weather METAR file, if present", () => {
