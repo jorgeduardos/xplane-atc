@@ -1,3 +1,15 @@
+<script lang="ts" module>
+  import type { Position as Pos } from '../../../../shared/geojson';
+  // Survives the component being unmounted when another tab is shown, so the
+  // map comes back where the pilot left it (view, follow, MVA chart, trail).
+  const kept: {
+    view: { center: [number, number]; zoom: number } | null;
+    follow: boolean;
+    mvaChart: string | null;
+    trail: Pos[];
+  } = { view: null, follow: true, mvaChart: null, trail: [] };
+</script>
+
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import maplibregl from 'maplibre-gl/dist/maplibre-gl-csp.js';
@@ -10,6 +22,9 @@
   // Offline map: no tiles, no glyph server. Everything drawn comes from the
   // installed navdata; labels are DOM markers (symbol text needs glyph PBFs).
   maplibregl.setWorkerUrl(workerUrl);
+  // Zoom limits: out to a few states (~1000 nm across), in to a runway.
+  const MIN_ZOOM = 5;
+  const MAX_ZOOM = 15;
 
   const C = {
     bg: '#0b0f14',
@@ -32,14 +47,15 @@
   let aircraft: Marker | null = null;
   const labels = new Map<string, Marker>();
   let planLabels: Marker[] = [];
-  let follow = $state(true);
-  let centered = false;
+  let follow = $state(kept.follow);
+  // A kept view is already where the pilot wants it: no first-fix jump.
+  let centered = kept.view !== null;
   let note = $state<string | null>(null);
-  let trail: Position[] = [];
+  let trail: Position[] = kept.trail;
   let lastTrailAt = 0;
   let reqSeq = 0;
   /** MVA chart shown on the map (label), or null for none. */
-  let mvaChart = $state<string | null>(null);
+  let mvaChart = $state<string | null>(kept.mvaChart);
   let mvaCharts = $state<string[]>([]);
 
   function labelEl(text: string, cls: string): HTMLDivElement {
@@ -192,8 +208,10 @@
         sources: {},
         layers: [{ id: 'bg', type: 'background', paint: { 'background-color': C.bg } }],
       },
-      center: [0, 20],
-      zoom: 2,
+      center: kept.view?.center ?? [0, 20],
+      zoom: kept.view?.zoom ?? MIN_ZOOM,
+      minZoom: MIN_ZOOM,
+      maxZoom: MAX_ZOOM,
       attributionControl: false,
       dragRotate: false,
       pitchWithRotate: false,
@@ -304,10 +322,14 @@
 
       void window.atc.getMapPlan().then((p) => {
         applyPlan(p);
-        if (!app.telemetry && fitPlan(p)) follow = false;
+        if (!kept.view && !app.telemetry && fitPlan(p)) follow = false;
         void refreshNav();
       });
-      m.on('moveend', () => void refreshNav());
+      m.on('moveend', () => {
+        const c = m.getCenter();
+        kept.view = { center: [c.lng, c.lat], zoom: m.getZoom() };
+        void refreshNav();
+      });
     });
   });
 
@@ -329,7 +351,8 @@
       lastTrailAt = now;
       const prev = trail[trail.length - 1];
       // A jump (new flight, replay restart) starts a new trail.
-      if (prev && (Math.abs(prev[0] - at[0]) > 0.1 || Math.abs(prev[1] - at[1]) > 0.1)) trail = [];
+      if (prev && (Math.abs(prev[0] - at[0]) > 0.1 || Math.abs(prev[1] - at[1]) > 0.1))
+        trail = kept.trail = [];
       trail.push(at);
       if (trail.length > 3600) trail.shift();
       setData('trail', {
@@ -352,6 +375,11 @@
       centered = true;
       map.jumpTo({ center: at, zoom: Math.max(map.getZoom(), 10) });
     } else map.easeTo({ center: at, duration: 400 });
+  });
+
+  $effect(() => {
+    kept.follow = follow;
+    kept.mvaChart = mvaChart;
   });
 
   onDestroy(() => {
