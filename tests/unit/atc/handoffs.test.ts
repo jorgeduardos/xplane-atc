@@ -14,6 +14,8 @@ import { importNavData } from '../../../src/core/navdata/importer';
 import { resolveNavDataPaths } from '../../../src/core/navdata/paths';
 import { NavDataRepository } from '../../../src/core/navdata/repository';
 import type { NormalizedTelemetry } from '../../../src/shared/telemetry';
+import { parseMetarFile, type Metar } from '../../../src/core/weather/metar';
+import { facilityLabel } from '../../../src/core/atc/phraseology';
 import { frame } from '../../helpers/flightGen';
 import { PLAN } from '../flightstate/synthetic-world';
 
@@ -49,6 +51,7 @@ const PLAN2: FlightPlan = {
 };
 
 interface W {
+  metar: Metar | null;
   now: number;
   t: NormalizedTelemetry;
   phase: FlightPhase | null;
@@ -85,7 +88,14 @@ function tel(o: {
   return {
     ...f,
     motion: { ...f.motion, magVarDeg: 0 },
-    environment: { ...f.environment, windDirTrueDeg: 260, windKt: 8, qnhInHg: 29.92 },
+    environment: {
+      ...f.environment,
+      windDirTrueDeg: 200,
+      windKt: 20,
+      surfaceWindDirTrueDeg: 260,
+      surfaceWindKt: 8,
+      qnhInHg: 29.92,
+    },
   };
 }
 
@@ -108,6 +118,7 @@ function world(): AtcWorld {
     nav: () => repo,
     owner: () => asIssued(frequencyOwner(repo, w.t).owner),
     ownerOf: (khz, near) => asIssued(ownerForKhz(repo, khz, near)),
+    metar: (icao) => (w.metar?.icao === icao ? w.metar : null),
   };
 }
 
@@ -136,7 +147,13 @@ function run(e: AtcEngine, ms: number) {
 }
 
 beforeEach(() => {
-  w = { now: 1_000_000, t: tel({ com1: 121000 }), phase: 'lined_up', runway: null };
+  w = {
+    metar: null,
+    now: Date.UTC(2026, 11, 3, 18),
+    t: tel({ com1: 121000 }),
+    phase: 'lined_up',
+    runway: null,
+  };
 });
 
 describe('takeoff and landing clearances', () => {
@@ -189,7 +206,10 @@ describe('takeoff and landing clearances', () => {
     expect(e.clearLanding().ok).toBe(false); // approach frequency
     w.t = tel({ com1: 118000, lon: -20.15, alt: 1500, ground: false, hdg: 90 });
     const r = e.clearLanding();
-    expect(r.ok && r.clearance.say).toBe(`${CS}, runway two seven, cleared to land.`);
+    // sim surface wind (within 15 nm), not the 200°/20 kt wind at the aircraft
+    expect(r.ok && r.clearance.say).toBe(
+      `${CS}, wind two six zero at eight, runway two seven, cleared to land.`,
+    );
   });
 });
 
@@ -277,5 +297,68 @@ describe('spoken forms', () => {
     expect(spokenFacility('HOOKS GND', 'ground')).toBe('Hooks Ground');
     expect(spokenFacility('HOUSTON APPROACH', 'approach')).toBe('Houston Approach');
     expect(spokenFacility('HOUSTON APP/DEP', 'approach', 'departure')).toBe('Houston Departure');
+  });
+});
+
+describe('airport weather (D-022)', () => {
+  // Invented report for the invented airport ZZAA.
+  const file = (alt: string, hhmm = '17:55') =>
+    `2026/12/03 ${hhmm}\nZZAA 031755Z 13012G20KT 10SM CLR 21/16 ${alt} RMK AO2 A9999\n\n2026/12/03 17:00\nZZAB 031700Z VRB04KT 9999 Q1013\n`;
+
+  it('parses wind, gusts, variable wind, A and Q altimeters, ignores remarks', () => {
+    const m = parseMetarFile(file('A2992'));
+    expect(m.get('ZZAA')).toMatchObject({
+      windDirTrueDeg: 130,
+      windKt: 12,
+      gustKt: 20,
+      altimeterInHg: 29.92,
+    });
+    expect(m.get('ZZAA')!.observedAtMs).toBe(Date.UTC(2026, 11, 3, 17, 55));
+    expect(m.get('ZZAB')).toMatchObject({ windDirTrueDeg: null, windKt: 4, altimeterInHg: 29.91 });
+    expect(parseMetarFile('garbage\n2026/12/03 17:00\nnot a metar\n').size).toBe(0);
+  });
+
+  it('uses a recent METAR whose altimeter agrees with the sim', () => {
+    const e = cleared();
+    w.metar = parseMetarFile(file('A2992')).get('ZZAA')!;
+    w.t = tel({ com1: 118000 });
+    const r = e.clearTakeoff();
+    expect(r.ok && r.clearance.say).toBe(
+      `${CS}, wind one three zero at one two gusts two zero, runway two seven, cleared for takeoff.`,
+    );
+    expect(e.airportWeather('ZZAA')).toMatchObject({ source: 'metar', altimeterInHg: 29.92 });
+  });
+
+  it('ignores a METAR the sim is not flying (altimeter disagrees) or an old one', () => {
+    const e = cleared();
+    w.metar = parseMetarFile(file('A3010')).get('ZZAA')!;
+    expect(e.airportWeather('ZZAA').source).toBe('sim');
+    expect(e.notes.join()).toMatch(/altimeter disagrees/);
+    w.metar = parseMetarFile(file('A2992', '12:00')).get('ZZAA')!;
+    expect(e.airportWeather('ZZAA').source).toBe('sim');
+  });
+
+  it('no wind far from the airport without a METAR', () => {
+    const e = cleared();
+    w.t = tel({ com1: 125000, lon: -20.6, alt: 3000, ground: false });
+    expect(e.airportWeather('ZZAA')).toMatchObject({ wind: null, source: null });
+  });
+});
+
+describe('frequency owners and names (D-022)', () => {
+  it('ATIS and UNICOM frequencies have no ATC owner', () => {
+    expect(ownerForKhz(repo, 122000, { lat: -30, lon: -20 })).toBeNull(); // ZZAA ATIS
+  });
+
+  it('labels without a place get one; spacing cleaned', () => {
+    expect(facilityLabel('HOUSTON APP/ DEP', 'X')).toBe('HOUSTON APP/DEP');
+    expect(facilityLabel('TWR', 'EASTERWOOD')).toBe('EASTERWOOD TWR');
+    expect(facilityLabel('GND/ CLNC DEV', 'EASTERWOOD')).toBe('EASTERWOOD GND/CLNC DEV');
+    expect(spokenFacility('EASTERWOOD GND/CLNC DEV', 'ground')).toBe('Easterwood Ground');
+    expect(spokenFacility('HOUSTON APP/DEP', 'approach')).toBe('Houston Approach');
+    expect(spokenFacility('SYN GND', 'ground')).toBe('Syn Ground');
+    expect(spokenFacility('HOUSTON APCH', 'approach')).toBe('Houston Approach');
+    expect(spokenFacility('SOCAL APP 01', 'approach')).toBe('Socal Approach');
+    expect(spokenFacility('HOUSTON CNTR', 'approach')).toBe('Houston Center');
   });
 });

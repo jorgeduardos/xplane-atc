@@ -331,6 +331,8 @@ export class MockSimAdapter implements SimAdapter {
       hsiSource: 2,
       windDirTrue: i.windDirTrueDeg,
       windMps: i.windKt / KT_PER_MPS,
+      sfcWindDirTrue: [i.windDirTrueDeg],
+      sfcWindKt: [i.windKt],
       visSm: i.visSm,
       oatC: i.oatC,
       qnhPa: i.qnhInHg * 3386.389,

@@ -60,6 +60,11 @@ export const BOUNDARY_LOOKAHEAD_NM = 10;
 export const LANDING_CLEARANCE_NM = 15;
 /** After landing, hand to ground below this speed. */
 export const GROUND_HANDOFF_KT = 30;
+/** METAR is used only if its altimeter agrees with the sim's QNH (sim on real weather). */
+export const METAR_QNH_TOLERANCE_INHG = 0.05;
+export const METAR_MAX_AGE_MS = 2 * 3600_000;
+/** Sim surface wind stands in for an airport's wind only this close to it. */
+export const SIM_WIND_MAX_NM = 15;
 const PENDING_READBACK_MS = 5 * 60_000;
 const TASK_TTL_MS = 30_000;
 const HANDOFF_TTL_MS = 90_000;
@@ -325,7 +330,7 @@ export class AtcEngine {
       airport: plan.departure,
       ident,
     };
-    const say = renderTakeoff(plan.callsign, runway, this.surfaceWind());
+    const say = renderTakeoff(plan.callsign, runway, this.airportWeather(plan.departure).wind);
     return {
       ok: true,
       clearance: this.add('takeoff', owner, { runway }, ['runway'], say, []),
@@ -369,8 +374,7 @@ export class AtcEngine {
       airport: plan.destination,
       ident,
     };
-    // Wind at the aircraft is not surface wind: omitted until airport weather exists.
-    const say = renderLanding(plan.callsign, runway, null);
+    const say = renderLanding(plan.callsign, runway, this.airportWeather(plan.destination).wind);
     return {
       ok: true,
       clearance: this.add('landing', owner, { runway }, ['runway'], say, []),
@@ -746,7 +750,14 @@ export class AtcEngine {
     const parts = [cs, h.contact.spoken];
     if (airborne && t && !t.quality.stale) {
       parts.push('radar contact');
-      const qnh = t.environment.qnhInHg;
+      // Arrival: the destination's altimeter; otherwise the sim QNH at the aircraft.
+      const dest = plan ? this.world.nav()?.airport(plan.destination) : null;
+      const near =
+        dest &&
+        distanceNm({ lat: t.position.latDeg, lon: t.position.lonDeg }, dest) <=
+          ARRIVAL_HANDOFF_NM * 2;
+      const qnh =
+        near && plan ? this.airportWeather(plan.destination).altimeterInHg : t.environment.qnhInHg;
       if (qnh !== null) parts.push(`altimeter ${spokenAltimeter(qnh)}`);
     }
     return `${parts.join(', ')}.`;
@@ -764,22 +775,57 @@ export class AtcEngine {
       .some((r) => r.ends.some((e) => e.ident.replace(/^0+(?=\d)/, '') === want));
   }
 
-  /** Surface wind (magnetic) from the sim, for takeoff on the ground; null if unknown. */
-  private surfaceWind(): string | null {
+  /**
+   * Wind and altimeter for an airport (D-022): a recent METAR from X-Plane's
+   * real-weather files when its altimeter agrees with the sim's QNH (so the
+   * sim is flying that weather); else the sim's surface wind layer when the
+   * aircraft is within SIM_WIND_MAX_NM; else no wind. METAR winds are true:
+   * converted with the sim's magnetic variation.
+   */
+  airportWeather(icao: string): {
+    wind: string | null;
+    altimeterInHg: number | null;
+    source: 'metar' | 'sim' | null;
+  } {
     const t = this.world.telemetry();
-    const e = t?.environment;
-    const mv = t?.motion.magVarDeg;
-    if (
-      !t ||
-      !t.state.onGround ||
-      !e ||
-      e.windDirTrueDeg === null ||
-      e.windKt === null ||
-      mv === null ||
-      mv === undefined
-    )
-      return null;
-    return spokenWind(e.windDirTrueDeg - mv, e.windKt);
+    if (!t || t.quality.stale) return { wind: null, altimeterInHg: null, source: null };
+    const mv = t.motion.magVarDeg;
+    const qnh = t.environment.qnhInHg;
+    const m = this.world.metar?.(icao) ?? null;
+    if (m) {
+      const fresh = this.world.nowMs() - m.observedAtMs <= METAR_MAX_AGE_MS;
+      const agrees =
+        m.altimeterInHg !== null &&
+        qnh !== null &&
+        Math.abs(m.altimeterInHg - qnh) <= METAR_QNH_TOLERANCE_INHG;
+      if (fresh && agrees && mv !== null)
+        return {
+          wind: spokenWind(
+            m.windDirTrueDeg === null ? null : m.windDirTrueDeg - mv,
+            m.windKt,
+            m.gustKt,
+          ),
+          altimeterInHg: m.altimeterInHg,
+          source: 'metar',
+        };
+      if (!this.handoffs.has(`metar:${icao}`)) {
+        this.handoffs.add(`metar:${icao}`);
+        this.note(
+          `METAR ${icao} not used (${!fresh ? 'too old' : !agrees ? 'altimeter disagrees with the sim, so the sim is not on real weather' : 'no magnetic variation'})`,
+        );
+      }
+    }
+    const ap = this.world.nav()?.airport(icao);
+    const e = t.environment;
+    const close =
+      ap && distanceNm({ lat: t.position.latDeg, lon: t.position.lonDeg }, ap) <= SIM_WIND_MAX_NM;
+    if (close && e.surfaceWindDirTrueDeg !== null && e.surfaceWindKt !== null && mv !== null)
+      return {
+        wind: spokenWind(e.surfaceWindDirTrueDeg - mv, e.surfaceWindKt),
+        altimeterInHg: qnh,
+        source: 'sim',
+      };
+    return { wind: null, altimeterInHg: qnh, source: null };
   }
 
   private live(kind: Clearance['kind']): Clearance | undefined {

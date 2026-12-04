@@ -171,6 +171,8 @@ export function frame(f: F): NormalizedTelemetry {
     environment: {
       windDirTrueDeg: null,
       windKt: null,
+      surfaceWindDirTrueDeg: null,
+      surfaceWindKt: null,
       visibilitySm: null,
       oatC: null,
       qnhInHg: null,

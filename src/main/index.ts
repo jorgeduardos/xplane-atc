@@ -33,6 +33,7 @@ import { NavDataManager, checkXPlaneRoot, detectXPlaneRoot } from './navdata';
 import { DEFAULT_REQUEST, FlightPlanStore } from './flightplan';
 import { FlightStateService } from './flightstate';
 import { AiService } from './ai';
+import { MetarStore } from './weather';
 import { SecretStore } from './secrets';
 import { SqliteUsageLedger } from './usage-store';
 import { mapNavFeatures } from '../core/map/features';
@@ -62,6 +63,7 @@ const ai = new AiService({
   flightPlans,
   navdata,
   staleAfterMs: () => settings.get().staleAfterMs,
+  metars: new MetarStore(() => settings.get().xplaneRoot),
 });
 
 function createWindow(): void {

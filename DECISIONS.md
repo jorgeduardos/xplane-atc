@@ -151,3 +151,11 @@ open basemap (e.g. Natural Earth) can be added later if wanted.
 - **Check-in reply is engine-written** and given to the model in `[ATC STATE]`: "radar contact" only when airborne with fresh telemetry, altimeter from the sim's sea-level pressure.
 - **Takeoff/landing clearances** require the tower of that airport on frequency, and a runway that exists in navdata. Wind is given only on the ground (the sim reports wind at the aircraft, which is not surface wind when airborne).
 - **Geometry bug fixed** (found by the installed-data test): `pointInPolygon` unwrapped longitudes relative to the test point, so polygons on the far side of the globe could "contain" it (Kunming Center was the owner of 134.45 at Galveston). It now unwraps along the ring's own edges and tests the point at ±360°. This also affected Phase 3's frequency owner and the airspace queries.
+
+### D-022 Airport weather and apt.dat facility names — Accepted (2026-12-03)
+- **Tower wind and altimeter** (takeoff, landing, arrival check-in) come from, in order:
+  1. The newest METAR in X-Plane's own real-weather download (`Output/real weather/metar-*.txt`, read-only, rechecked once a minute). It is used only when it is under 2 h old and its altimeter is within 0.05 inHg of the sim's QNH. That check confirms the sim is actually flying real weather; with a custom weather preset the report would describe weather the pilot isn't in. METAR winds are true and are converted with the sim's magnetic variation.
+  2. Otherwise, the sim's surface wind layer (`wind_direction_degt[0]`/`wind_speed_kts[0]`, layer 0 = 0 m MSL, verified live), and only within 15 nm of the airport.
+  3. Otherwise, no wind is given.
+- **apt.dat frequency names** are cleaned ("HOUSTON APP/ DEP" → "Houston Approach"). Names without a place ("TWR", "GND/ CLNC DEV") get the airport's atc.dat tower name, else the airport name. Abbreviations come from a survey of the installed apt.dat (APCH, CNTR, GRD, CLD, ARR…); sector numbers are dropped.
+- **ATIS/AWOS/UNICOM/CTAF frequencies have no ATC owner.** apt.dat approach/departure frequencies answer within 60 nm (tower/ground/delivery 30 nm), so airports whose approach frequency is not in atc.dat (e.g. KCLL 134.3) are reachable en route.

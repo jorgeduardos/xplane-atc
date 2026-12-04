@@ -116,12 +116,14 @@ cleared").
 |---|---|---|---|---|
 | environment.windDirTrueDeg | `sim/weather/aircraft/wind_now_direction_degt` | float | deg true (from) | effective wind at the aircraft (verified against the wind triangle) |
 | environment.windKt | `sim/weather/aircraft/wind_now_speed_msc` | float | m/s | × 1.943844 |
+| environment.surfaceWindDirTrueDeg | `sim/weather/aircraft/wind_direction_degt[0]` | float_array | deg true (from) | layer 0 = surface (0 m MSL, verified live). Tower wind fallback when no verified METAR (D-022) |
+| environment.surfaceWindKt | `sim/weather/aircraft/wind_speed_kts[0]` | float_array | kt | layer 0 |
 | environment.visibilitySm | `sim/weather/aircraft/visibility_reported_sm` | float | sm | |
 | environment.oatC | `sim/weather/aircraft/temperature_ambient_deg_c` | float | °C | |
 | environment.qnhInHg | `sim/weather/aircraft/qnh_pas` | float | Pa | ÷ 3386.389. ATC-reported altimeter |
 
 Rejected or deprecated: `sim/weather/barometer_sealevel_inhg` (marked
-REPLACED). `sim/weather/aircraft/wind_direction_degt` / `wind_speed_kts` (layer arrays, not at-aircraft; see Live findings). `sim/weather/aircraft/wind_speed_msc` and
+REPLACED). `sim/weather/aircraft/wind_direction_degt` / `wind_speed_kts` as the wind *at the aircraft* (they are layer arrays; only layer 0 is used, as surface wind). `sim/weather/aircraft/wind_speed_msc` and
 `sim/cockpit2/gauges/indicators/pressure_altitude_ft_pilot` do not exist in
 12.4.4.
 

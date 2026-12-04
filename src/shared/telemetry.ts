@@ -105,6 +105,9 @@ export const NormalizedTelemetrySchema = z.object({
   environment: z.object({
     windDirTrueDeg: nnum,
     windKt: nnum,
+    /** Surface layer (layer 0) of the sim's wind model near the aircraft. */
+    surfaceWindDirTrueDeg: nnum,
+    surfaceWindKt: nnum,
     visibilitySm: nnum,
     oatC: nnum,
     qnhInHg: nnum,

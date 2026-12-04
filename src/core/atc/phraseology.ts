@@ -138,12 +138,21 @@ export function spokenRunway(ident: string): string {
   return `${digits(m[1]!)}${side}`;
 }
 
-/** Wind (magnetic, knots): "wind one six zero at eight"; calm below 3 kt. */
-export function spokenWind(dirMagDeg: number, kt: number): string {
+/**
+ * Wind (magnetic, knots): "wind one six zero at eight", "wind variable at
+ * four", "wind one three zero at one two gusts two zero"; calm below 3 kt.
+ */
+export function spokenWind(
+  dirMagDeg: number | null,
+  kt: number,
+  gustKt: number | null = null,
+): string {
   const k = Math.round(kt);
   if (k < 3) return 'wind calm';
-  const d = Math.round(dirMagDeg / 10) * 10;
-  return `wind ${spokenHeading(d)} at ${digits(String(k))}`;
+  const dir = dirMagDeg === null ? 'variable' : spokenHeading(Math.round(dirMagDeg / 10) * 10);
+  const g =
+    gustKt !== null && Math.round(gustKt) > k ? ` gusts ${digits(String(Math.round(gustKt)))}` : '';
+  return `wind ${dir} at ${digits(String(k))}${g}`;
 }
 
 const ROLE_WORDS: Record<string, string> = {
@@ -164,12 +173,60 @@ const ROLE_WORDS: Record<string, string> = {
   APPROACH: 'Approach',
   DEPARTURE: 'Departure',
   CENTER: 'Center',
+  // Abbreviations seen in the installed apt.dat (surveyed 2026-12-03).
+  APCH: 'Approach',
+  APPR: 'Approach',
+  ARR: 'Approach',
+  ARRIVAL: 'Approach',
+  CNTR: 'Center',
+  CENTRE: 'Center',
+  ARTCC: 'Center',
+  GRD: 'Ground',
+  CLD: 'Clearance',
+  RADAR: 'Radar',
+  CONTROL: 'Control',
+  DIRECTOR: 'Director',
 };
+
+/** Tokens that name a function, not a place. */
+const NON_PLACE = new Set([
+  ...Object.keys(ROLE_WORDS),
+  'DEV',
+  'ATIS',
+  'AWOS',
+  'ASOS',
+  'INFO',
+  'INFORMATION',
+  'RADIO',
+  'RDO',
+  'FREQ',
+  'FREQUENCY',
+  'STBY',
+  'AFIS',
+]);
+/** Sector numbers ("01", "2") are neither a place nor a function. */
+const isFiller = (t: string): boolean => NON_PLACE.has(t) || /^\d+$/.test(t);
+
+/**
+ * Cleans an apt.dat frequency name ("HOUSTON APP/ DEP" → "HOUSTON APP/DEP")
+ * and puts `place` in front when the name has no place word ("TWR" →
+ * "EASTERWOOD TWR", "GND/ CLNC DEV" → "EASTERWOOD GND/CLNC DEV").
+ */
+export function facilityLabel(raw: string, place: string | null): string {
+  const s = raw
+    .toUpperCase()
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const hasPlace = s.split(' ').some((t) => t.split('/').some((p) => p && !isFiller(p)));
+  return hasPlace || !place ? s : `${place.toUpperCase()} ${s}`;
+}
 
 /**
  * Spoken facility name. atc.dat names carry no role ("HOUSTON", role tracon);
- * apt.dat names usually do ("HOOKS TWR", "HOUSTON APP/DEP"). `purpose` picks
- * Departure or Approach for a TRACON or a combined APP/DEP frequency.
+ * apt.dat names usually do ("HOOKS TWR", "HOUSTON APP/DEP", "GND/CLNC").
+ * `purpose` picks Departure or Approach for a TRACON or a combined APP/DEP
+ * frequency. Only the first function word is spoken ("GND/CLNC DEV" → "Ground").
  */
 export function spokenFacility(
   name: string,
@@ -177,36 +234,37 @@ export function spokenFacility(
   purpose: 'departure' | 'approach' = 'approach',
 ): string {
   const pd = purpose === 'departure' ? 'Departure' : 'Approach';
-  const words = name
+  const roleWord: Record<string, string> = {
+    tracon: pd,
+    approach: pd,
+    departure: pd,
+    ctr: 'Center',
+    twr: 'Tower',
+    tower: 'Tower',
+    ground: 'Ground',
+    delivery: 'Clearance',
+  };
+  const tokens = name
     .toUpperCase()
-    .replace(/APP\/DEP|DEP\/APP/g, 'APPDEP')
+    .replace(/\s*\/\s*/g, '/')
     .split(/\s+/)
     .filter(Boolean);
-  let hasRole = false;
-  const out = words.map((w) => {
-    if (w === 'APPDEP') {
-      hasRole = true;
-      return pd;
+  const out: string[] = [];
+  let spokenRole: string | null = null;
+  for (const tok of tokens) {
+    const parts = tok.split('/').filter(Boolean);
+    const funcs = parts.map((p) => ROLE_WORDS[p]).filter((x): x is string => !!x);
+    if (funcs.length && funcs.length === parts.length) {
+      if (spokenRole) continue; // "GND/CLNC DEV": first function only
+      const isAppDep = funcs.includes('Approach') && funcs.includes('Departure');
+      spokenRole = isAppDep ? pd : (funcs.find((f) => f === roleWord[role]) ?? funcs[0]!);
+      out.push(spokenRole);
+    } else if (isFiller(tok)) {
+      continue; // e.g. "DEV"
+    } else {
+      out.push(tok.length <= 1 ? tok : tok[0] + tok.slice(1).toLowerCase());
     }
-    const r = ROLE_WORDS[w];
-    if (r) {
-      hasRole = true;
-      return r;
-    }
-    return w.length <= 1 ? w : w[0] + w.slice(1).toLowerCase();
-  });
-  if (!hasRole) {
-    const suffix: Record<string, string> = {
-      tracon: pd,
-      approach: pd,
-      departure: pd,
-      ctr: 'Center',
-      twr: 'Tower',
-      tower: 'Tower',
-      ground: 'Ground',
-      delivery: 'Clearance',
-    };
-    if (suffix[role]) out.push(suffix[role]);
   }
+  if (!spokenRole && roleWord[role]) out.push(roleWord[role]);
   return out.join(' ');
 }

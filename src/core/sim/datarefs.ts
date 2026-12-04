@@ -77,6 +77,8 @@ export const RAW_KEYS = [
   'apGsStatus',
   'windDirTrue',
   'windMps',
+  'sfcWindDirTrue',
+  'sfcWindKt',
   'visSm',
   'oatC',
   'qnhPa',
@@ -180,6 +182,18 @@ export const DEFAULT_DATAREFS: readonly DataRefSpec[] = [
   // wind triangle computed from TAS/GS/heading/track.
   d('windDirTrue', 'sim/weather/aircraft/wind_now_direction_degt', 'float', 'deg true'),
   d('windMps', 'sim/weather/aircraft/wind_now_speed_msc', 'float', 'm/s'),
+  // Surface wind: layer 0 of the altitude-layer arrays (0 m MSL, verified live
+  // 2026-12-02: 122°/14 kt surface vs 170°/23 kt at the aircraft). Used for
+  // tower wind when no verified METAR applies (D-022).
+  d(
+    'sfcWindDirTrue',
+    'sim/weather/aircraft/wind_direction_degt',
+    'float_array',
+    'deg true',
+    false,
+    [0],
+  ),
+  d('sfcWindKt', 'sim/weather/aircraft/wind_speed_kts', 'float_array', 'kt', false, [0]),
   d('visSm', 'sim/weather/aircraft/visibility_reported_sm', 'float', 'sm'),
   d('oatC', 'sim/weather/aircraft/temperature_ambient_deg_c', 'float', 'degC'),
   d('qnhPa', 'sim/weather/aircraft/qnh_pas', 'float', 'Pa'),

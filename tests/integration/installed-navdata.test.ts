@@ -1,9 +1,10 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ownerForKhz } from '../../src/core/ai/context';
 import { airportFrequency, facilityFrequencyNear } from '../../src/core/atc/handoffs';
+import { parseMetarFile } from '../../src/core/weather/metar';
 import { spokenFacility } from '../../src/core/atc/phraseology';
 import { distanceNm } from '../../src/core/geo/geo';
 import { openNavDb } from '../../src/core/navdata/db';
@@ -147,6 +148,37 @@ describe.skipIf(!enabled)('installed X-Plane navdata: test scenario (ATC_ENGINE 
     expect(facilityFrequencyNear(repo, tracon, dwh)).toBe(119700);
     const gnd = airportFrequency(repo, 'KGLS', ['ground'])!;
     expect(gnd.khz).toBe(118625);
+  });
+
+  it('KCLL: clean facility names, no ATC on ATIS/UNICOM, approach answered at 60 nm (D-022)', () => {
+    const cll = repo.airport('KCLL')!;
+    const name = (khz: number, p: { lat: number; lon: number } = cll) => {
+      const o = ownerForKhz(repo, khz, p);
+      return o ? spokenFacility(o.name, o.role) : null;
+    };
+    expect(name(134300)).toBe('Houston Approach'); // apt.dat "HOUSTON APP/ DEP"
+    expect(name(128700)).toBe('Easterwood Ground'); // apt.dat "GND/ CLNC DEV"
+    expect(name(118500)).toBe('Easterwood Tower');
+    expect(name(126850)).toBeNull(); // ATIS
+    expect(name(122950)).toBeNull(); // UNICOM
+    // 45 nm south-east of KCLL, still inside the 60 nm approach radius
+    expect(name(134300, { lat: cll.lat - 0.5, lon: cll.lon + 0.55 })).toBe('Houston Approach');
+  });
+
+  it("parses X-Plane's newest real-weather METAR file, if present", () => {
+    const dir = join(root as string, 'Output', 'real weather');
+    const files = existsSync(dir)
+      ? readdirSync(dir)
+          .filter((f) => /^metar-.*\.txt$/.test(f))
+          .sort()
+      : [];
+    if (!files.length) return;
+    const m = parseMetarFile(readFileSync(join(dir, files.at(-1)!), 'utf8'));
+    expect(m.size).toBeGreaterThan(1000);
+    for (const icao of ['KCLL', 'KDWH', 'KGLS']) {
+      const r = m.get(icao);
+      if (r) expect(r.altimeterInHg).toBeGreaterThan(28);
+    }
   });
 });
 

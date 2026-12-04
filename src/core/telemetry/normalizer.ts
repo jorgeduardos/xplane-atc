@@ -193,6 +193,8 @@ export class TelemetryNormalizer {
       environment: {
         windDirTrueDeg: n('windDirTrue'),
         windKt: windMps !== null ? mpsToKnots(windMps) : null,
+        surfaceWindDirTrueDeg: n('sfcWindDirTrue'),
+        surfaceWindKt: n('sfcWindKt'),
         visibilitySm: n('visSm'),
         oatC: n('oatC'),
         qnhInHg: qnh !== null ? pascalsToInHg(qnh) : null,

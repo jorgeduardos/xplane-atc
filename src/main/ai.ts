@@ -33,6 +33,7 @@ import type { FlightPlanStore } from './flightplan';
 import type { FlightStateService } from './flightstate';
 import type { NavDataManager } from './navdata';
 import type { SecretStore } from './secrets';
+import type { MetarStore } from './weather';
 import { SettingsStore } from './settings';
 import type { SqliteUsageLedger } from './usage-store';
 
@@ -89,6 +90,7 @@ export class AiService {
       flightPlans: FlightPlanStore;
       navdata: NavDataManager;
       staleAfterMs: () => number;
+      metars: MetarStore;
     },
   ) {
     this.settings = new SettingsStore(
@@ -114,6 +116,7 @@ export class AiService {
           ? { facilityKey: o.facilityKey, name: o.name, role: o.role, airport: o.airport }
           : null;
       },
+      metar: (icao) => deps.metars.get(icao),
       ownerOf: (khz, near) => {
         const nav = ctx.nav();
         const o = nav ? ownerForKhz(nav, khz, near) : null;

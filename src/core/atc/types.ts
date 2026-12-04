@@ -3,6 +3,7 @@ import type { FlightPlan } from '../flightplan/types';
 import type { FlightSnapshot } from '../flightstate/FlightStateEngine';
 import type { NavDataRepository } from '../navdata/repository';
 import type { NormalizedTelemetry } from '../../shared/telemetry';
+import type { Metar } from '../weather/metar';
 export type { ActiveAssignments } from './view';
 
 // ATC engine types (ATC_ENGINE §1, Phase 4 subset). The engine is the only
@@ -84,6 +85,8 @@ export interface AtcWorld {
   owner(): IssuedBy | null;
   /** Facility that would answer on `khz` near a point (same rule as owner()). */
   ownerOf(khz: number, near: { lat: number; lon: number }): IssuedBy | null;
+  /** Latest METAR for an airport from a recent X-Plane real-weather file, or null. */
+  metar?: (icao: string) => Metar | null;
 }
 
 /** Engine-authored transmission for the AiSession scheduler. */

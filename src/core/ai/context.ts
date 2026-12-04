@@ -5,6 +5,7 @@ import { bearingTrueDeg, distanceNm } from '../geo/geo';
 import type { NavDataRepository } from '../navdata/repository';
 import type { NormalizedTelemetry } from '../../shared/telemetry';
 import { mhz } from './tools/read';
+import { facilityLabel } from '../atc/phraseology';
 
 // Compact per-turn context items (OPENAI_INTEGRATION §4). Sent as system-role
 // conversation items before the pilot's audio. Every value is from the sim,
@@ -36,10 +37,18 @@ export interface FrequencyOwner {
   facilityKey: string;
 }
 
+/** apt.dat frequencies answered by ATC; ATIS/AWOS and UNICOM/CTAF never are. */
+const ATC_KINDS = new Set(['delivery', 'ground', 'tower', 'approach', 'departure']);
+/** Radius for airport-published frequencies: terminal radar ones reach farther. */
+const AIRPORT_RADIUS_NM: Record<string, number> = { approach: 60, departure: 60 };
+const AIRPORT_RADIUS_DEFAULT_NM = 30;
+
 /**
  * Who answers on a frequency near a point: an atc.dat facility using it
- * (nearest within 150 nm), else an apt.dat airport service within 30 nm,
- * else nobody.
+ * (nearest within 150 nm), else an apt.dat ATC frequency (tower/ground/
+ * delivery within 30 nm, approach/departure within 60 nm), else nobody.
+ * apt.dat names without a place ("TWR", "GND/ CLNC DEV") get the airport's
+ * tower name or airport name in front (D-022).
  */
 export function ownerForKhz(
   nav: NavDataRepository,
@@ -55,16 +64,33 @@ export function ownerForKhz(
       airport: f.facility.airportIcao,
       facilityKey: f.facility.id,
     };
-  const a = nav.airportFrequenciesByKhz(khz, p, 30)[0];
+  const a = nav
+    .airportFrequenciesByKhz(khz, p, 60)
+    .find(
+      (x) =>
+        ATC_KINDS.has(x.kind) &&
+        x.distNm <= (AIRPORT_RADIUS_NM[x.kind] ?? AIRPORT_RADIUS_DEFAULT_NM),
+    );
   if (a)
     return {
-      name: a.name,
+      name: facilityLabel(a.name, airportPlaceName(nav, a.airport)),
       kind: 'airport',
       role: a.kind,
       airport: a.airport,
       facilityKey: `${a.airport}:${a.kind}`,
     };
   return null;
+}
+
+/** Place name for an airport's facilities: its atc.dat tower name, else the airport name. */
+export function airportPlaceName(nav: NavDataRepository, icao: string): string | null {
+  const ap = nav.airport(icao);
+  if (!ap) return null;
+  const elev = ap.navMeta?.elevationFt ?? ap.elevationFt;
+  const twr = nav
+    .facilitiesAt(ap, elev + 300)
+    .find((h) => h.facility.role === 'twr' && h.facility.airportIcao === icao);
+  return twr?.facility.name ?? ap.name.toUpperCase().replace(/\s+AIRPORT$/, '');
 }
 
 /** Owner of the pilot's transmit frequency at the aircraft (ATC stays silent if none). */
