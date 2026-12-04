@@ -1160,7 +1160,7 @@ export class AtcEngine {
       const next = hits[0]?.facility;
       if (
         next &&
-        !hits.some((h) => h.facility.id === owner.facilityKey) &&
+        !this.insideFacilities(owner, hits, alt) &&
         !this.handoffs.has(`boundary:${next.id}`)
       ) {
         this.handoffs.add(`boundary:${next.id}`);
@@ -1403,6 +1403,29 @@ export class AtcEngine {
     return t.radios.txSelect === 'com2' ? t.radios.com2.activeKhz : t.radios.com1.activeKhz;
   }
 
+  /**
+   * Is the pilot's controller one of these atc.dat facilities? A radar
+   * frequency known only from an airport's apt.dat list ("radar:<khz>", e.g.
+   * KCLL's Houston Approach 134.30) belongs to a facility when that facility
+   * publishes the frequency or its airspace contains the airport.
+   */
+  private insideFacilities(
+    owner: IssuedBy,
+    hits: { facility: { id: string; frequenciesKhz: number[] } }[],
+    altFt: number | null,
+  ): boolean {
+    if (hits.some((h) => h.facility.id === owner.facilityKey)) return true;
+    if (!owner.facilityKey.startsWith('radar:')) return false;
+    const khz = Number(owner.facilityKey.slice('radar:'.length));
+    if (hits.some((h) => h.facility.frequenciesKhz.includes(khz))) return true;
+    const apt = owner.airport ? this.world.nav()?.airport(owner.airport) : null;
+    if (!apt) return false;
+    const ids = new Set(hits.map((h) => h.facility.id));
+    return (this.world.nav()?.facilitiesAt(apt, altFt ?? 0) ?? []).some((h) =>
+      ids.has(h.facility.id),
+    );
+  }
+
   private handoff(
     from: IssuedBy,
     khz: number,
@@ -1417,6 +1440,12 @@ export class AtcEngine {
       this.note(
         `no facility answers on ${(khz / 1000).toFixed(3)} near the handoff point; no handoff`,
       );
+      return [];
+    }
+    // Already there: never tell the pilot to contact the frequency it is on.
+    const t = this.world.telemetry();
+    if ((t && khz === this.txKhz(t)) || to.facilityKey === from.facilityKey) {
+      this.note(`${reason}: pilot already on ${to.name} ${(khz / 1000).toFixed(3)}; no handoff`);
       return [];
     }
     const contact: Extract<Slot, { kind: 'contact' }> = {

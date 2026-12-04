@@ -337,11 +337,17 @@ describe.skipIf(!enabled)('installed X-Plane navdata: flight plans', () => {
       ...scenarioPlan,
       destination: 'KCLL',
       arrivalRunway: '17',
-      approach: { ident: 'R17', transition: null },
+      approach: { ident: 'RNAV 17', transition: null },
       routeText: 'DCT',
     });
-    const { issues } = buildFlightPlan(routeLookup(repo), routeLookup(repo), req, repo.navCycle());
+    const { plan, issues } = buildFlightPlan(
+      routeLookup(repo),
+      routeLookup(repo),
+      req,
+      repo.navCycle(),
+    );
     expect(issues.filter((i) => i.kind === 'unknown_runway')).toEqual([]);
+    expect(plan?.approach?.ident).toBe('R17'); // chart name → CIFP ident
   });
 
   it('builds the N31634 scenario plan from the fixture', () => {

@@ -20,7 +20,8 @@ export const RouteWaypointSchema = z.object({
 export type RouteWaypoint = z.infer<typeof RouteWaypointSchema>;
 
 export const ProcedureRefSchema = z.object({
-  ident: z.string().min(1).max(12),
+  /** CIFP ident ("R17"); a request may also give a chart name ("RNAV (GPS) RWY 17"). */
+  ident: z.string().min(1).max(24),
   transition: z.string().min(1).max(12).nullable(),
 });
 

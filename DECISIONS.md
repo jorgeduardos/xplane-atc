@@ -213,3 +213,9 @@ X-Plane's airport scenery (Global Airports apt.dat) can keep runway numbers that
   - Formatting alone ("1" against "01") is not a rename.
 - **Data.** The scenery name stays in `sceneryIdent`, and geometry always comes from apt.dat. Everything reads runways through the repository (flight plan, ATC phraseology, flight-state runway detection, map), so all of them use the current names.
 - **Scale.** Over the installed AIRAC 2406 data, 536 of 12,673 airports with procedures are renamed this way. 568 airports have CIFP runways that match no scenery runway at all (a different layout, not a number): those are left unmatched and are not usable for procedures.
+
+### D-028 Approach entry by chart name; radar frequencies known only from apt.dat — Accepted (2026-12-04)
+- **Approach entry.** The flight plan accepts chart names ("RNAV 17", "ILS 35", "RNAV Z 14") as well as CIFP idents ("R17"). It reuses the approach matcher the engine uses for pilot speech, and the plan stores the CIFP ident. When several approaches match, the pilot is shown the list instead of the app picking one. When none match, the error lists the approaches published at the airport.
+- **Radar frequencies.** Some approach frequencies exist only in an airport's apt.dat list, not in atc.dat; KCLL's "HOUSTON APP/DEP" 134.30 is one. Such a frequency is owned by `radar:<khz>`, which never equals an atc.dat facility id. The facility-boundary check therefore saw the pilot as outside the Houston TRACON and handed it to the TRACON, sometimes on the very frequency it was on. The engine then repeated "contact approach…" on every call.
+  - **Membership.** A `radar:` owner now belongs to a facility when that facility publishes the frequency, or when its airspace contains the airport that publishes it.
+  - **Same-frequency guard.** No handoff is ever issued to the pilot's current frequency or controller.

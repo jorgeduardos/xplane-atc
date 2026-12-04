@@ -193,7 +193,12 @@
       STAR trans<input class={input} bind:value={form.starTrans} maxlength="12" />
     </label>
     <label class={label}>
-      Approach<input class={input} bind:value={form.approach} maxlength="12" />
+      Approach<input
+        class={input}
+        bind:value={form.approach}
+        maxlength="24"
+        placeholder="R17 or RNAV 17"
+      />
     </label>
     <label class={label}>
       Appr trans<input class={input} bind:value={form.approachTrans} maxlength="12" />

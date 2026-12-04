@@ -251,6 +251,44 @@ describe('handoffs', () => {
     expect(e.stateTag()).not.toContain('on check-in reply exactly');
   });
 
+  it('a radar frequency known only from apt.dat counts as part of the TRACON (no handoff to itself)', () => {
+    // Like KCLL's "HOUSTON APP/DEP" 134.30, which atc.dat does not list: the
+    // owner is "radar:<khz>", never an atc.dat id. Inside SYNTH APP's area the
+    // engine used to hand the pilot to SYNTH APP on the frequency it was on.
+    const base = world();
+    const e = new AtcEngine(
+      {
+        ...base,
+        owner: () => ({
+          facilityKey: 'radar:125000',
+          name: 'Synth Approach',
+          role: 'approach',
+          airport: 'ZZAA',
+        }),
+        ownerOf: (khz, near) =>
+          khz === 125000
+            ? {
+                facilityKey: 'radar:125000',
+                name: 'Synth Approach',
+                role: 'approach',
+                airport: 'ZZAA',
+              }
+            : base.ownerOf(khz, near),
+      },
+      () => 0.5,
+    );
+    w.t = tel({ com1: 121000 });
+    e.issueIfrClearance();
+    e.recordReadback(
+      { altitudeFt: 3000, squawk: '4444', frequencyKhz: 125000, fix: null, runway: null },
+      null,
+    );
+    w.phase = 'cruise';
+    w.t = tel({ com1: 125000, lon: -20.7, alt: 3000, ground: false, hdg: 0 }); // 36 nm out, inside SYNTH APP
+    expect(run(e, 5000)).toEqual([]);
+    expect(e.stateTag()).not.toContain('you handed this aircraft');
+  });
+
   it('TRACON → center at the polygon boundary ahead', () => {
     const e = cleared();
     w.phase = 'cruise';

@@ -26,7 +26,11 @@ const StoredSchema = z.object({
 function issueText(i: BuildIssue): string {
   switch (i.kind) {
     case 'unknown_procedure':
-      return `${i.procedure}: no such procedure at ${i.airport} in the installed navdata`;
+      return i.choices?.length
+        ? `${i.procedure}: no such approach at ${i.airport}. Published: ${i.choices.join(', ')}`
+        : `${i.procedure}: no such procedure at ${i.airport} in the installed navdata`;
+    case 'ambiguous_procedure':
+      return `${i.procedure} matches several approaches at ${i.airport}: ${i.matches.join(', ')}. Enter one of the idents.`;
     case 'unknown_transition':
       return `${i.transition}: not a transition of ${i.procedure}`;
     case 'unknown_runway':
